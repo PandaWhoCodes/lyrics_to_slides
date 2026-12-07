@@ -1,54 +1,54 @@
 import { motion } from 'framer-motion';
 
-export function LoadingSpinner({ size = 'md', color = 'blue' }) {
+export function LoadingSpinner({ size = 'md' }) {
   const sizes = {
     sm: 'w-6 h-6 border-2',
-    md: 'w-12 h-12 border-4',
-    lg: 'w-16 h-16 border-4'
-  };
-
-  const colors = {
-    blue: 'border-blue-500 border-t-transparent',
-    white: 'border-white border-t-transparent',
-    gray: 'border-gray-500 border-t-transparent'
+    md: 'w-11 h-11 border-[3px]',
+    lg: 'w-14 h-14 border-4',
   };
 
   return (
-    <motion.div
-      className={`${sizes[size]} ${colors[color]} rounded-full`}
-      animate={{ rotate: 360 }}
-      transition={{
-        duration: 1,
-        repeat: Infinity,
-        ease: 'linear'
-      }}
-    />
+    <div className="relative inline-flex items-center justify-center">
+      <motion.div
+        className={`${sizes[size]} border-[#252122] border-t-[#fc5702] rounded-full`}
+        animate={{ rotate: 360 }}
+        transition={{ duration: 0.85, repeat: Infinity, ease: 'linear' }}
+      />
+      <span className="absolute w-3 h-3 rounded-full bg-[#f1e044] border-2 border-[#252122]" />
+    </div>
   );
 }
 
 export function LoadingOverlay({ message }) {
   return (
     <motion.div
-      className="fixed inset-0 bg-black/70 backdrop-blur-sm flex items-center justify-center z-50"
+      className="fixed inset-0 bg-[#252122]/70 backdrop-blur-[3px] flex items-center justify-center z-50 p-4"
       initial={{ opacity: 0 }}
       animate={{ opacity: 1 }}
       exit={{ opacity: 0 }}
+      transition={{ duration: 0.16 }}
     >
       <motion.div
-        className="bg-white rounded-2xl p-8 shadow-2xl text-center max-w-md"
-        initial={{ scale: 0.9, y: 20 }}
+        className="bg-[#f4f0ec] rounded-3xl border-2 border-[#252122] brutal-shadow-lg px-8 py-7 text-center max-w-md w-full"
+        initial={{ scale: 0.92, y: 14 }}
         animate={{ scale: 1, y: 0 }}
-        transition={{ type: 'spring', stiffness: 300, damping: 25 }}
+        exit={{ scale: 0.95, opacity: 0 }}
+        transition={{ duration: 0.22, ease: [0.22, 1, 0.36, 1] }}
       >
         <div className="flex justify-center mb-4">
-          <LoadingSpinner size="lg" color="blue" />
+          <div className="w-16 h-16 rounded-full bg-[#f1e044] border-2 border-[#252122] brutal-shadow-sm flex items-center justify-center">
+            <LoadingSpinner size="md" />
+          </div>
         </div>
+        <p className="font-ui text-[11px] uppercase tracking-[0.16em] font-bold text-[#6e686a] mb-1.5">
+          Working on it
+        </p>
         <motion.p
           key={message}
-          className="text-gray-700 font-medium text-lg"
-          initial={{ opacity: 0, y: 10 }}
+          className="text-[#252122] font-semibold text-base leading-snug"
+          initial={{ opacity: 0, y: 6 }}
           animate={{ opacity: 1, y: 0 }}
-          transition={{ duration: 0.3 }}
+          transition={{ duration: 0.2, ease: [0.22, 1, 0.36, 1] }}
         >
           {message}
         </motion.p>

@@ -1,10 +1,11 @@
 import os
-import requests
 from typing import List, Dict, Optional
 import json
+from lyrics_service import get_http_client
 
 # Load from environment variable
 XAI_API_KEY = os.getenv("XAI_API_KEY", "")
+XAI_MODEL = os.getenv("XAI_MODEL", "grok-4.3")
 
 async def validate_search_results(
     song_query: str,
@@ -59,21 +60,23 @@ IMPORTANT:
 """
 
     try:
-        response = requests.post(
+        client = get_http_client()
+        response = await client.post(
             "https://api.x.ai/v1/chat/completions",
             headers={
                 "Authorization": f"Bearer {XAI_API_KEY}",
                 "Content-Type": "application/json"
             },
             json={
-                "model": "grok-4-1-fast-non-reasoning",
+                "model": XAI_MODEL,
+                "reasoning_effort": "none",
                 "messages": [
                     {"role": "system", "content": "You are a search result validator. Return only valid JSON."},
                     {"role": "user", "content": validation_prompt}
                 ],
                 "temperature": 0.1
             },
-            timeout=30
+            timeout=30.0
         )
 
         response.raise_for_status()
@@ -157,21 +160,23 @@ Return JSON:
 """
 
     try:
-        response = requests.post(
+        client = get_http_client()
+        response = await client.post(
             "https://api.x.ai/v1/chat/completions",
             headers={
                 "Authorization": f"Bearer {XAI_API_KEY}",
                 "Content-Type": "application/json"
             },
             json={
-                "model": "grok-4-1-fast-non-reasoning",
+                "model": XAI_MODEL,
+                "reasoning_effort": "none",
                 "messages": [
                     {"role": "system", "content": "Return only valid JSON."},
                     {"role": "user", "content": validation_prompt}
                 ],
                 "temperature": 0.1
             },
-            timeout=15
+            timeout=15.0
         )
 
         response.raise_for_status()

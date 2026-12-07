@@ -1,223 +1,404 @@
-import requests
+import asyncio
 import os
+import time
 import urllib.parse
-from playwright.async_api import async_playwright
-from bs4 import BeautifulSoup
+from urllib.parse import urlparse
+import httpx
+from bs4 import BeautifulSoup, Comment
+import audit_service
 
-# Load from environment variable
+# xAI Grok configuration
 XAI_API_KEY = os.getenv("XAI_API_KEY", "")
+XAI_MODEL = os.getenv("XAI_MODEL", "grok-4.3")
 
-# CORS proxies for sites that block direct requests
-CORS_PROXIES = [
-    {
-        "name": "AllOrigins",
-        "url": "https://api.allorigins.win/get?url={url}",
-        "response_key": "contents"
-    },
-    {
-        "name": "corsproxy.io",
-        "url": "https://corsproxy.io/?{url}",
-        "response_key": None  # Direct response
-    },
-]
+# Cloudflare Browser Rendering API (/markdown returns full clean Markdown for any page layout)
+CLOUDFLARE_API_TOKEN = os.getenv("CLOUDFLARE_API_TOKEN", "")
+CLOUDFLARE_ACCOUNT_ID = os.getenv("CLOUDFLARE_ACCOUNT_ID", "")
+CLOUDFLARE_MARKDOWN_URL = (
+    f"https://api.cloudflare.com/client/v4/accounts/"
+    f"{CLOUDFLARE_ACCOUNT_ID}/browser-rendering/markdown"
+)
 
-def fetch_with_cors_proxy(url: str) -> str:
-    """
-    Fetch webpage content using CORS proxies for sites that block direct requests.
-    Tries multiple proxies until one succeeds.
-    """
-    encoded_url = urllib.parse.quote(url, safe='')
-    last_error = None
+# Optional Scrape.do residential proxy fallback (free 1,000 credits/mo)
+SCRAPEDO_API_KEY = os.getenv("SCRAPEDO_API_KEY", "")
 
-    for proxy in CORS_PROXIES:
-        try:
-            proxy_url = proxy["url"].format(url=encoded_url)
-            print(f"  🌐 Trying {proxy['name']} proxy: {url}")
+# Domains that routinely block plain datacenter HTTP GETs — go straight to Cloudflare/residential
+PROTECTED_DOMAINS = (
+    "azlyrics.com",
+    "musixmatch.com",
+    "genius.com",
+)
 
-            response = requests.get(proxy_url, timeout=30, headers={
-                'User-Agent': 'Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7) AppleWebKit/537.36'
-            })
-            response.raise_for_status()
+BROWSER_HEADERS = {
+    "User-Agent": (
+        "Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7) "
+        "AppleWebKit/537.36 (KHTML, like Gecko) "
+        "Chrome/124.0.0.0 Safari/537.36"
+    ),
+    "Accept": "text/html,application/xhtml+xml,application/xml;q=0.9,*/*;q=0.8",
+    "Accept-Language": "en-US,en;q=0.9",
+}
 
-            if proxy["response_key"]:
-                # JSON response with content in a specific key
-                data = response.json()
-                if proxy["response_key"] in data:
-                    content = data[proxy["response_key"]]
-                    print(f"  ✅ {proxy['name']} returned {len(content)} characters")
-                    return content
-                else:
-                    raise Exception(f"Response missing '{proxy['response_key']}' field")
-            else:
-                # Direct HTML response
-                content = response.text
-                print(f"  ✅ {proxy['name']} returned {len(content)} characters")
-                return content
+# Strong block-page phrases (checked in page title or short challenge pages — avoids false positives on footers)
+STRONG_BLOCK_PHRASES = (
+    "just a moment...",
+    "checking your browser",
+    "verify you are human",
+    "request for access",
+    "unusual activity from your",
+    "please complete the security check",
+    "attention required! | cloudflare",
+    "pardon our interruption",
+    "access to this page has been denied",
+)
 
-        except Exception as e:
-            print(f"  ⚠️ {proxy['name']} failed: {e}")
-            last_error = e
-            continue
+# Shared async HTTP client (connection pooling across concurrent song extractions)
+_http_client: httpx.AsyncClient | None = None
+_cf_semaphore: asyncio.Semaphore | None = None
+CLOUDFLARE_MAX_CONCURRENCY = int(os.getenv("CLOUDFLARE_MAX_CONCURRENCY", "2"))
 
-    raise Exception(f"All CORS proxies failed. Last error: {last_error}")
+# In-flight deduplication + short-lived URL result cache (prevents preload + finalize double-scraping)
+_inflight_extractions: dict[str, asyncio.Task] = {}
+_recent_extractions: dict[str, tuple[float, str]] = {}
+RECENT_CACHE_TTL_SECONDS = 300.0
 
 
-async def fetch_with_playwright(url: str) -> str:
-    """
-    Fetch webpage content using Playwright for JavaScript-rendered sites
-    """
-    async with async_playwright() as p:
-        # Docker/container-friendly Chromium launch args
-        browser = await p.chromium.launch(
-            headless=True,
-            args=[
-                '--no-sandbox',
-                '--disable-setuid-sandbox',
-                '--disable-dev-shm-usage',
-                '--disable-gpu',
-                '--single-process'
-            ]
+def get_http_client() -> httpx.AsyncClient:
+    global _http_client
+    if _http_client is None or _http_client.is_closed:
+        _http_client = httpx.AsyncClient(
+            follow_redirects=True,
+            timeout=httpx.Timeout(60.0, connect=10.0),
+            limits=httpx.Limits(max_connections=20, max_keepalive_connections=10),
         )
-        context = await browser.new_context(
-            user_agent='Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/120.0.0.0 Safari/537.36',
-            viewport={'width': 1920, 'height': 1080},
-            java_script_enabled=True
-        )
-        page = await context.new_page()
+    return _http_client
 
-        try:
-            # Try different wait strategies
-            try:
-                await page.goto(url, wait_until='domcontentloaded', timeout=60000)
-            except:
-                # If that fails, try with load event
-                await page.goto(url, wait_until='load', timeout=60000)
 
-            # Site-specific wait strategies
-            if 'smule.com' in url.lower():
-                # Smule loads lyrics dynamically, wait longer and look for specific elements
-                print("  ⏳ Waiting for Smule to load lyrics...")
-                try:
-                    await page.wait_for_selector('[class*="lyric"], [class*="Lyric"], [class*="arrangement"]', timeout=10000)
-                except:
-                    await page.wait_for_timeout(5000)  # Fallback wait
-            else:
-                # Wait for content to render
-                # Try to wait for common lyrics selectors, with fallback to shorter timeout
-                try:
-                    await page.wait_for_selector('[class*="lyrics"], [class*="Lyrics"], [data-lyrics-container]', timeout=2000)
-                except:
-                    # If no lyrics selector found, just wait a bit for JS to render
-                    await page.wait_for_timeout(1500)
+def _get_cf_semaphore() -> asyncio.Semaphore:
+    global _cf_semaphore
+    if _cf_semaphore is None:
+        _cf_semaphore = asyncio.Semaphore(CLOUDFLARE_MAX_CONCURRENCY)
+    return _cf_semaphore
 
-            # Get the full page content
-            content = await page.content()
 
-            await browser.close()
-            return content
-        except Exception as e:
-            await browser.close()
-            raise Exception(f"Playwright error: {str(e)}")
+async def close_http_client() -> None:
+    global _http_client
+    if _http_client is not None and not _http_client.is_closed:
+        await _http_client.aclose()
+        _http_client = None
 
-def extract_lyrics_from_html(html_content: str, url: str) -> str:
+
+def _is_protected_domain(url: str) -> bool:
+    host = (urlparse(url).hostname or "").lower()
+    return any(host == d or host.endswith("." + d) for d in PROTECTED_DOMAINS)
+
+
+def is_block_page(text: str, title: str = "") -> bool:
     """
-    Extract lyrics from HTML using BeautifulSoup with site-specific selectors
+    Detect actual CAPTCHA / WAF challenge pages without false-positiving on
+    normal pages that mention 'recaptcha' or 'blocked' in footers or lyrics.
     """
-    soup = BeautifulSoup(html_content, 'html.parser')
+    title_lower = (title or "").lower()
+    if any(p in title_lower for p in ("just a moment", "access denied", "attention required", "request for access", "robot check")):
+        return True
+
+    sample = (text or "")[:3000].lower()
+    if any(p in sample for p in STRONG_BLOCK_PHRASES):
+        return True
+
+    # Very short body with explicit captcha/403 wording
+    if len((text or "").strip()) < 1500:
+        if any(p in sample for p in ("captcha", "access denied", "403 forbidden", "are you a robot")):
+            return True
+
+    return False
+
+
+def extract_lyrics_from_html(html_content: str, url: str) -> tuple[str, str]:
+    """
+    Extract page title and clean lyrics text from raw HTML.
+    Handles AZLyrics's unclassed div, common lyrics selectors, and generic pages.
+    Returns (title, text).
+    """
+    soup = BeautifulSoup(html_content, "html.parser")
+    page_title = soup.title.get_text(strip=True) if soup.title else ""
+
+    # AZLyrics-specific: lyrics live in the unclassed <div> containing the usage comment
+    if "azlyrics.com" in url.lower():
+        for comment in soup.find_all(string=lambda t: isinstance(t, Comment)):
+            if "azlyrics.com content" in comment.lower():
+                parent = comment.parent
+                if parent:
+                    text = parent.get_text(separator="\n", strip=True)
+                    if len(text) > 100:
+                        return page_title, f"Title: {page_title}\n\n{text}"
 
     # Try common lyrics selectors
     lyrics_selectors = [
-        {'class': 'lyrics'},
-        {'class': 'Lyrics__Container'},
-        {'class': 'song-lyrics'},
-        {'class': 'lyric-body'},
-        {'data-lyrics-container': 'true'},
-        {'id': 'lyrics-root'},
-        {'class': 'song_body-lyrics'},
-        {'class': 'lyrics-text'},
+        {"data-lyrics-container": "true"},
+        {"class": "lyrics"},
+        {"class": "Lyrics__Container"},
+        {"class": "song-lyrics"},
+        {"class": "lyric-body"},
+        {"id": "lyrics-root"},
+        {"class": "song_body-lyrics"},
+        {"class": "lyrics-text"},
     ]
 
     for selector in lyrics_selectors:
         elements = soup.find_all(attrs=selector)
         if elements:
-            lyrics_text = '\n'.join([elem.get_text(separator='\n', strip=True) for elem in elements])
-            if lyrics_text and len(lyrics_text) > 50:
-                return lyrics_text
+            lyrics_text = "\n".join(elem.get_text(separator="\n", strip=True) for elem in elements)
+            if lyrics_text and len(lyrics_text) > 100:
+                return page_title, f"Title: {page_title}\n\n{lyrics_text}"
 
-    # If no specific selector works, try to extract all text and clean it
-    # Remove script and style elements
-    for script in soup(["script", "style", "nav", "header", "footer"]):
-        script.decompose()
+    # Fallback: strip boilerplate tags and return main text
+    for tag in soup(["script", "style", "nav", "header", "footer", "aside", "noscript", "svg"]):
+        tag.decompose()
 
-    text = soup.get_text(separator='\n', strip=True)
+    text = soup.get_text(separator="\n", strip=True)
+    return page_title, f"Title: {page_title}\n\n{text}"
+
+
+async def fetch_direct_http(url: str) -> str:
+    """
+    Tier 1 (fast path, ~300ms): Direct async HTTP GET + BeautifulSoup.
+    Works cleanly on most church/worship lyrics sites without needing a browser.
+    """
+    client = get_http_client()
+    print(f"  ⚡ Fast HTTP fetch: {url}")
+    response = await client.get(url, headers=BROWSER_HEADERS, timeout=8.0)
+    response.raise_for_status()
+
+    page_title, text = extract_lyrics_from_html(response.text, url)
+    if is_block_page(text, page_title):
+        raise Exception("Direct HTTP hit a CAPTCHA/block page")
+    if len(text.strip()) < 150:
+        raise Exception("Direct HTTP returned insufficient content (likely JS-rendered)")
+
+    print(f"  ✅ Fast HTTP returned {len(text)} chars")
     return text
 
-async def extract_lyrics(url: str) -> str:
+
+async def _call_cloudflare_markdown(url: str, block_scripts: bool = True) -> tuple[str, str]:
+    """Single Cloudflare /markdown call with 429 retry. Returns (markdown_text, browser_ms)."""
+    client = get_http_client()
+    max_retries = 3
+    retry_delay = 2
+    response = None
+
+    rejected = ["image", "stylesheet", "font", "media", "script"] if block_scripts else ["image", "stylesheet", "font", "media"]
+    payload = {
+        "url": url,
+        "rejectResourceTypes": rejected,
+        "gotoOptions": {
+            "waitUntil": "domcontentloaded",
+            "timeout": 15000 if block_scripts else 20000,
+        },
+    }
+
+    for attempt in range(max_retries):
+        try:
+            async with _get_cf_semaphore():
+                response = await client.post(
+                    CLOUDFLARE_MARKDOWN_URL,
+                    headers={
+                        "Authorization": f"Bearer {CLOUDFLARE_API_TOKEN}",
+                        "Content-Type": "application/json",
+                    },
+                    json=payload,
+                    timeout=35.0,
+                )
+            if response.status_code == 429:
+                retry_after_str = response.headers.get("Retry-After")
+                sleep_time = (
+                    int(retry_after_str)
+                    if retry_after_str and retry_after_str.isdigit()
+                    else retry_delay * (attempt + 1)
+                )
+                print(f"  ⚠️  Cloudflare 429 Too Many Requests. Retrying in {sleep_time}s... (Attempt {attempt + 1}/{max_retries})")
+                await asyncio.sleep(sleep_time)
+                continue
+            response.raise_for_status()
+            break
+        except httpx.HTTPError as req_err:
+            if attempt == max_retries - 1:
+                raise req_err
+            print(f"  ⚠️ Cloudflare connection/API error: {req_err}. Retrying in {retry_delay}s...")
+            await asyncio.sleep(retry_delay)
+
+    if response is None:
+        raise Exception("Failed to get response from Cloudflare Browser Rendering API")
+
+    data = response.json()
+    if not data.get("success"):
+        errors = data.get("errors", [])
+        raise Exception(f"Cloudflare API error: {errors}")
+
+    markdown_text = (data.get("result") or "").strip()
+    browser_ms = response.headers.get("X-Browser-Ms-Used", "?")
+    return markdown_text, browser_ms
+
+
+async def fetch_with_cloudflare(url: str) -> str:
     """
-    Fetch the webpage and extract lyrics using multiple strategies + xAI Grok
+    Tier 2: Cloudflare Browser Rendering /markdown endpoint.
+    - Fast path blocks images, stylesheets, fonts, media AND scripts (~1-2s on Genius/AZLyrics)
+    - Automatically falls back to allowing scripts if the page is a JS-only SPA (<250 chars)
     """
+    if not CLOUDFLARE_API_TOKEN or not CLOUDFLARE_ACCOUNT_ID:
+        raise Exception("Cloudflare Browser Rendering credentials not configured")
+
+    print(f"  ☁️  Cloudflare Browser Rendering (/markdown): {url}")
+    markdown_text, browser_ms = await _call_cloudflare_markdown(url, block_scripts=True)
+
+    # If the page is a client-rendered SPA that needed JS, retry allowing scripts
+    if len(markdown_text) < 250:
+        print(f"  🔄 Fast mode returned only {len(markdown_text)} chars — retrying with JS enabled...")
+        markdown_text, browser_ms = await _call_cloudflare_markdown(url, block_scripts=False)
+
+    if not markdown_text or len(markdown_text) < 100:
+        raise Exception("Cloudflare returned empty or too-short markdown")
+
+    # Extract frontmatter title if present for accurate block detection
+    fm_title = ""
+    if markdown_text.startswith("---"):
+        for line in markdown_text.splitlines()[:10]:
+            if line.lower().startswith("title:"):
+                fm_title = line.split(":", 1)[1].strip().strip('"')
+                break
+
+    if is_block_page(markdown_text, fm_title):
+        raise Exception(
+            "This site blocked automated access (CAPTCHA). "
+            "Please try a different lyrics source."
+        )
+
+    print(f"  ✅ Cloudflare /markdown returned {len(markdown_text)} chars (browser time: {browser_ms}ms)")
+    return markdown_text
+
+
+async def fetch_with_scrapedo(url: str) -> str:
+    """
+    Tier 3 (optional): Scrape.do residential proxy fallback (free 1,000 credits/mo).
+    Activated automatically when SCRAPEDO_API_KEY is configured and Tier 1/2 are blocked.
+    """
+    if not SCRAPEDO_API_KEY:
+        raise Exception("SCRAPEDO_API_KEY not configured")
+
+    client = get_http_client()
+    encoded_url = urllib.parse.quote(url, safe="")
+    scrapedo_url = f"https://api.scrape.do/?token={SCRAPEDO_API_KEY}&url={encoded_url}&super=true"
+
+    print(f"  🛡️  Scrape.do residential proxy: {url}")
+    response = await client.get(scrapedo_url, timeout=30.0)
+    response.raise_for_status()
+
+    page_title, text = extract_lyrics_from_html(response.text, url)
+    if is_block_page(text, page_title):
+        raise Exception("This site blocked automated access (CAPTCHA). Please try a different lyrics source.")
+    if len(text.strip()) < 100:
+        raise Exception("Scrape.do returned insufficient content")
+
+    print(f"  ✅ Scrape.do returned {len(text)} chars")
+    return text
+
+
+async def fetch_page_text(url: str) -> tuple[str, str, list[dict]]:
+    """
+    Tiered async page fetcher:
+      1. Fast direct HTTP (~300ms) for standard/church sites (skipped for known protected domains)
+      2. Cloudflare Browser Rendering /markdown (~2-4s, works on AZLyrics & JS sites)
+      3. Optional Scrape.do residential proxy (if SCRAPEDO_API_KEY is set and Cloudflare is blocked)
+    Returns: (text, winning_provider, attempts_log)
+    """
+    last_error: Exception | None = None
+    attempts: list[dict] = []
+
+    # Tier 1: Fast direct HTTP for non-protected domains
+    if not _is_protected_domain(url):
+        t0 = time.monotonic()
+        try:
+            text = await fetch_direct_http(url)
+            attempts.append({"provider": "direct_http", "status": "ok", "duration_ms": int((time.monotonic() - t0) * 1000)})
+            return text, "direct_http", attempts
+        except Exception as e:
+            attempts.append({"provider": "direct_http", "status": "error", "duration_ms": int((time.monotonic() - t0) * 1000), "error": str(e)[:300]})
+            print(f"  ⚠️ Fast HTTP skipped/failed ({e}) — falling back to Cloudflare")
+            last_error = e
+
+    # Tier 2: Cloudflare Browser Rendering /markdown
+    if CLOUDFLARE_API_TOKEN and CLOUDFLARE_ACCOUNT_ID:
+        t0 = time.monotonic()
+        try:
+            text = await fetch_with_cloudflare(url)
+            attempts.append({"provider": "cloudflare_markdown", "status": "ok", "duration_ms": int((time.monotonic() - t0) * 1000)})
+            return text, "cloudflare_markdown", attempts
+        except Exception as cf_err:
+            attempts.append({"provider": "cloudflare_markdown", "status": "error", "duration_ms": int((time.monotonic() - t0) * 1000), "error": str(cf_err)[:300]})
+            print(f"  ⚠️ Cloudflare failed: {cf_err}")
+            last_error = cf_err
+
+    # Tier 3: Optional Scrape.do residential proxy
+    if SCRAPEDO_API_KEY:
+        t0 = time.monotonic()
+        try:
+            text = await fetch_with_scrapedo(url)
+            attempts.append({"provider": "scrapedo", "status": "ok", "duration_ms": int((time.monotonic() - t0) * 1000)})
+            return text, "scrapedo", attempts
+        except Exception as sd_err:
+            attempts.append({"provider": "scrapedo", "status": "error", "duration_ms": int((time.monotonic() - t0) * 1000), "error": str(sd_err)[:300]})
+            print(f"  ⚠️ Scrape.do failed: {sd_err}")
+            last_error = sd_err
+
+    err = (
+        last_error
+        if last_error and ("CAPTCHA" in str(last_error) or "blocked automated" in str(last_error))
+        else Exception("Unable to extract lyrics from this source. Please try selecting a different source.")
+    )
+    err._scrape_attempts = attempts  # type: ignore[attr-defined]
+    raise err
+
+
+def _peek_title(response_text: str) -> str | None:
+    if "---TITLE---" in response_text and "---LYRICS---" in response_text:
+        try:
+            return response_text.split("---TITLE---", 1)[1].split("---LYRICS---", 1)[0].strip()
+        except Exception:
+            return None
+    return None
+
+
+async def _extract_lyrics_uncached(url: str) -> str:
+    """
+    Fetch the webpage asynchronously (tiered HTTP -> Cloudflare /markdown -> optional Scrape.do)
+    and extract clean, slide-grouped lyrics using xAI Grok.
+    Logs every scrape attempt and outcome to Turso scrape_logs.
+    """
+    t0 = time.monotonic()
+    provider: str | None = None
+    attempts: list[dict] = []
+    chars_fetched: int | None = None
     try:
-        # Sites that require JavaScript rendering - MUST use Playwright first
-        # (CORS proxies only get static HTML, missing dynamically loaded content)
-        js_rendered_sites = ['smule.com']
-        needs_js_rendering = any(site in url.lower() for site in js_rendered_sites)
-
-        # Sites that block headless browsers but serve static HTML - use CORS proxy first
-        static_sites_that_block = ['shazam.com']
-        use_cors_proxy_first = any(site in url.lower() for site in static_sites_that_block)
-
-        webpage_content = None
-
-        if needs_js_rendering:
-            # Sites like Smule load lyrics via JavaScript - MUST use Playwright
-            print(f"🎭 Site requires JavaScript rendering, using Playwright: {url}")
-            try:
-                webpage_content = await fetch_with_playwright(url)
-            except Exception as e:
-                print(f"  ⚠️ Playwright failed: {e}, trying CORS proxy as fallback")
-                try:
-                    webpage_content = fetch_with_cors_proxy(url)
-                except Exception as cors_error:
-                    print(f"  ⚠️ CORS proxy also failed: {cors_error}")
-                    raise e  # Re-raise original Playwright error
-        elif use_cors_proxy_first:
-            # Try CORS proxy first for sites that block scrapers but have static HTML
-            print(f"🌐 Site may block scrapers, trying CORS proxy first: {url}")
-            try:
-                webpage_content = fetch_with_cors_proxy(url)
-            except Exception as e:
-                print(f"  ⚠️ CORS proxy failed: {e}, falling back to Playwright")
-
-        if not webpage_content:
-            # Default: Try Playwright first, then CORS proxy
-            print(f"🎭 Fetching URL with Playwright: {url}")
-            try:
-                webpage_content = await fetch_with_playwright(url)
-            except Exception as playwright_error:
-                print(f"  ⚠️ Playwright failed: {playwright_error}")
-                print(f"  🌐 Trying CORS proxy as fallback...")
-                webpage_content = fetch_with_cors_proxy(url)
-
-        if not webpage_content:
-            raise Exception("Failed to fetch webpage content")
-
-        # First try to extract with BeautifulSoup
-        lyrics_html = extract_lyrics_from_html(webpage_content, url)
+        lyrics_text, provider, attempts = await fetch_page_text(url)
+        chars_fetched = len(lyrics_text)
 
         # Truncate if too long (to avoid token limits)
-        if len(lyrics_html) > 50000:
-            lyrics_html = lyrics_html[:50000]
+        if len(lyrics_text) > 50000:
+            lyrics_text = lyrics_text[:50000]
 
-        # Use xAI Grok to extract song title and intelligently group lyrics
-        print("Extracting title and grouping lyrics with Grok...")
-        grok_response = requests.post(
+        # Use xAI Grok asynchronously to extract song title and intelligently group lyrics
+        print(f"Extracting title and grouping lyrics with {XAI_MODEL}...")
+        client = get_http_client()
+        grok_response = await client.post(
             "https://api.x.ai/v1/chat/completions",
             headers={
                 "Authorization": f"Bearer {XAI_API_KEY}",
-                "Content-Type": "application/json"
+                "Content-Type": "application/json",
             },
             json={
-                "model": "grok-4-1-fast-non-reasoning",
+                "model": XAI_MODEL,
+                "reasoning_effort": "none",
                 "messages": [
                     {
                         "role": "system",
@@ -284,16 +465,16 @@ Praise on the mountain (oh)
 
 Should become:
 I'll praise in the valley
-Praise on the mountain"""
+Praise on the mountain""",
                     },
                     {
                         "role": "user",
-                        "content": f"Extract the song title and intelligently grouped lyrics from this webpage:\n\n{lyrics_html}"
-                    }
+                        "content": f"Extract the song title and intelligently grouped lyrics from this webpage:\n\n{lyrics_text}",
+                    },
                 ],
-                "temperature": 0.1
+                "temperature": 0.1,
             },
-            timeout=60
+            timeout=60.0,
         )
 
         grok_response.raise_for_status()
@@ -308,7 +489,55 @@ Praise on the mountain"""
             raise Exception("Could not extract meaningful lyrics from this page. The site may not have lyrics or may require authentication.")
 
         print(f"Successfully extracted {len(response_text)} characters")
+        await audit_service.log_scrape(
+            url=url,
+            provider=provider,
+            status="ok",
+            title=_peek_title(response_text),
+            chars_fetched=chars_fetched,
+            lyrics_chars=len(response_text),
+            attempts=attempts,
+            duration_ms=int((time.monotonic() - t0) * 1000),
+        )
         return response_text
 
     except Exception as e:
+        err_attempts = getattr(e, "_scrape_attempts", attempts)
+        await audit_service.log_scrape(
+            url=url,
+            provider=provider or "none",
+            status="error",
+            chars_fetched=chars_fetched,
+            attempts=err_attempts,
+            error=str(e),
+            duration_ms=int((time.monotonic() - t0) * 1000),
+        )
         raise Exception(f"Error extracting lyrics: {str(e)}")
+
+
+async def extract_lyrics(url: str) -> str:
+    """
+    Deduplicated lyrics extraction:
+    - Returns immediately if this URL was extracted within the last 5 minutes
+    - Shares a single in-flight asyncio.Task if preload + finalize request the same URL concurrently
+    """
+    now = time.monotonic()
+    cached = _recent_extractions.get(url)
+    if cached and (now - cached[0]) < RECENT_CACHE_TTL_SECONDS:
+        print(f"  ⚡ Reusing recent extraction for: {url}")
+        return cached[1]
+
+    existing_task = _inflight_extractions.get(url)
+    if existing_task and not existing_task.done():
+        print(f"  🔗 Joining in-flight extraction for: {url}")
+        return await asyncio.shield(existing_task)
+
+    task = asyncio.create_task(_extract_lyrics_uncached(url))
+    _inflight_extractions[url] = task
+    try:
+        result = await asyncio.shield(task)
+        _recent_extractions[url] = (time.monotonic(), result)
+        return result
+    finally:
+        if _inflight_extractions.get(url) is task:
+            _inflight_extractions.pop(url, None)

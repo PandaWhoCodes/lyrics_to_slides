@@ -1,6 +1,7 @@
-import requests
+import httpx
 import os
 import re
+import time
 from typing import List, Dict, Tuple
 
 # Load from environment variables
@@ -9,6 +10,8 @@ SEARCH_ENGINE_ID = os.getenv("GOOGLE_SEARCH_ENGINE_ID")
 
 # Import validation service
 from validation_service import validate_search_results
+from lyrics_service import get_http_client
+import audit_service
 
 def contains_non_latin(text: str) -> bool:
     """
@@ -85,7 +88,8 @@ async def search_curated_sites(song_name: str) -> List[Dict[str, str]]:
     }
 
     try:
-        response = requests.get(url, params=params)
+        client = get_http_client()
+        response = await client.get(url, params=params, timeout=15.0)
         response.raise_for_status()
         data = response.json()
 
@@ -101,7 +105,7 @@ async def search_curated_sites(song_name: str) -> List[Dict[str, str]]:
 
         return results
 
-    except requests.exceptions.RequestException as e:
+    except httpx.HTTPError as e:
         print(f"Error in curated search: {str(e)}")
         return []
 
@@ -109,7 +113,10 @@ async def search_lyrics(song_name: str) -> List[Dict[str, str]]:
     """
     Search for song lyrics with curated sites priority and fallback to 20 unfiltered results
     """
+    t0 = time.monotonic()
     all_results = []
+    search_type = "curated"
+    search_error = None
 
     # Step 1: Try curated sites first
     print(f"🎯 Searching curated lyrics sites for: {song_name}")
@@ -123,6 +130,7 @@ async def search_lyrics(song_name: str) -> List[Dict[str, str]]:
 
     # Step 2: If NO results from curated sites, do fallback with 20 results
     if not all_results:
+        search_type = "fallback"
         print(f"🌐 FALLBACK: Searching broadly for up to 20 results...")
 
         # Build language-aware query
@@ -139,7 +147,8 @@ async def search_lyrics(song_name: str) -> List[Dict[str, str]]:
         }
 
         try:
-            response = requests.get(url, params=params)
+            client = get_http_client()
+            response = await client.get(url, params=params, timeout=15.0)
             response.raise_for_status()
             data = response.json()
 
@@ -171,7 +180,7 @@ async def search_lyrics(song_name: str) -> List[Dict[str, str]]:
             # Second batch (results 11-20) if we have room
             if len(all_results) < 20:
                 params["start"] = 11
-                response = requests.get(url, params=params)
+                response = await client.get(url, params=params, timeout=15.0)
                 response.raise_for_status()
                 data = response.json()
 
@@ -202,18 +211,28 @@ async def search_lyrics(song_name: str) -> List[Dict[str, str]]:
 
             print(f"✅ Found {len(all_results)} results via fallback (excluding videos)")
 
-        except requests.exceptions.RequestException as e:
+        except httpx.HTTPError as e:
+            search_error = str(e)
             print(f"❌ Error in fallback search: {str(e)}")
 
     print(f"📊 Total results: {len(all_results)}")
 
     # Step 3: Validate and rank results using AI
+    final_results = all_results
     if all_results:
         print(f"🤖 Validating results with AI...")
-        validated_results = await validate_search_results(song_name, all_results)
-        return validated_results
+        final_results = await validate_search_results(song_name, all_results)
 
-    return all_results
+    await audit_service.log_search(
+        query=song_name,
+        search_type=search_type,
+        results=final_results,
+        status="error" if search_error and not final_results else ("ok" if final_results else "empty"),
+        error=search_error,
+        duration_ms=int((time.monotonic() - t0) * 1000),
+    )
+
+    return final_results
 
 
 async def search_all_sites(song_name: str) -> List[Dict[str, str]]:
@@ -221,10 +240,12 @@ async def search_all_sites(song_name: str) -> List[Dict[str, str]]:
     Search all Google results without site restrictions.
     Used when user clicks "Search All Sites" for broader results.
     """
+    t0 = time.monotonic()
     query, _ = build_search_query(song_name)
 
     url = "https://www.googleapis.com/customsearch/v1"
     all_results = []
+    search_error = None
 
     print(f"🌐 Searching ALL sites for: {song_name}")
 
@@ -239,7 +260,8 @@ async def search_all_sites(song_name: str) -> List[Dict[str, str]]:
         }
 
         try:
-            response = requests.get(url, params=params)
+            client = get_http_client()
+            response = await client.get(url, params=params, timeout=15.0)
             response.raise_for_status()
             data = response.json()
 
@@ -259,15 +281,25 @@ async def search_all_sites(song_name: str) -> List[Dict[str, str]]:
                             "snippet": item.get("snippet", ""),
                             "source": "all_sites"
                         })
-        except requests.exceptions.RequestException as e:
+        except httpx.HTTPError as e:
+            search_error = str(e)
             print(f"❌ Error in search all sites: {str(e)}")
 
     print(f"✅ Found {len(all_results)} results from all sites")
 
     # Validate with AI
+    final_results = all_results
     if all_results:
         print(f"🤖 Validating results with AI...")
-        validated_results = await validate_search_results(song_name, all_results)
-        return validated_results
+        final_results = await validate_search_results(song_name, all_results)
 
-    return all_results
+    await audit_service.log_search(
+        query=song_name,
+        search_type="all_sites",
+        results=final_results,
+        status="error" if search_error and not final_results else ("ok" if final_results else "empty"),
+        error=search_error,
+        duration_ms=int((time.monotonic() - t0) * 1000),
+    )
+
+    return final_results

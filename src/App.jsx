@@ -1,7 +1,18 @@
-import { useState, useEffect } from 'react'
+import { useState, useEffect, useRef } from 'react'
 import axios from 'axios'
-import { AnimatePresence } from 'framer-motion'
-import { Music, Search, CheckCircle, Sparkles, AlertCircle } from 'lucide-react'
+import { AnimatePresence, motion } from 'framer-motion'
+import {
+  ArrowRight,
+  ArrowLeft,
+  AlertCircle,
+  BookmarkCheck,
+  CheckCircle2,
+  Globe,
+  FileText,
+  X,
+  Sparkles,
+  Zap,
+} from 'lucide-react'
 
 // Components
 import { Button } from './components/ui/Button'
@@ -14,40 +25,64 @@ import { StaggeredList, StaggeredItem } from './components/animations/StaggeredL
 import { PageTransition } from './components/animations/PageTransition'
 import { AnimatedModal } from './components/animations/AnimatedModal'
 import { LoadingOverlay } from './components/animations/LoadingSpinner'
+import { SlidePreview } from './components/SlidePreview'
+import { SlideStudio } from './components/SlideStudio'
 
-// Christian music-themed loading messages
 const christianLoadingMessages = [
-  "🎵 Tuning the heavenly harps...",
-  "✨ Gathering lyrics from the choir loft...",
-  "🙏 Saying a quick prayer for good lyrics...",
-  "🎼 Checking the hymnal...",
-  "⛪ Consulting the worship team...",
-  "📖 Searching the Psalms for inspiration...",
-  "🎹 Warming up the church organ...",
-  "🕊️ Waiting for divine inspiration...",
-  "🎺 Summoning the angelic brass section...",
-  "✝️ Blessing the lyrics...",
-  "🎻 Tuning the strings of praise...",
-  "🙌 Raising holy hands in preparation...",
-  "💫 Aligning with the heavenly chorus...",
-  "🎵 Harmonizing with the saints...",
-  "📜 Unrolling the ancient scrolls...",
-  "🔔 Ringing the church bells...",
-  "🎤 Testing the worship microphones...",
-  "🌟 Following the star to the lyrics...",
-  "🎸 Strumming the chords of faith...",
-  "🥁 Setting the rhythm of redemption...",
-  "🎶 Composing a symphony of grace...",
-  "🕯️ Lighting the candles of worship...",
-  "📻 Tuning into Heaven's FM...",
-  "🎧 Adjusting the holy headphones...",
-  "🌈 Painting lyrics with covenant colors...",
-  "⚡ Channeling worship energy...",
-  "🏛️ Echoing through the sanctuary...",
-  "💝 Wrapping lyrics in love...",
-  "🗣️ Practicing the hallelujahs...",
-  "🌅 Waiting for the morning worship..."
+  "Tuning the heavenly harps...",
+  "Gathering lyrics from the choir loft...",
+  "Checking the hymnal...",
+  "Consulting the worship team...",
+  "Warming up the sanctuary keys...",
+  "Formatting verses for the big screen...",
+  "Tuning the strings of praise...",
+  "Harmonizing the setlist...",
+  "Unrolling the lyric scrolls...",
+  "Testing the worship microphones...",
+  "Arranging clean 16:9 slides...",
+  "Syncing with your saved library...",
 ]
+
+function RotatingStamp() {
+  return (
+    <div
+      className="relative w-28 h-28 rounded-full bg-[#fc5702] border-2 border-[#252122] brutal-shadow-sm flex items-center justify-center select-none pointer-events-none"
+      aria-hidden="true"
+    >
+      <svg
+        viewBox="0 0 120 120"
+        className="w-full h-full animate-stamp-spin"
+      >
+        <defs>
+          <path
+            id="stampCircle"
+            d="M 60, 60 m -42, 0 a 42,42 0 1,1 84,0 a 42,42 0 1,1 -84,0"
+          />
+        </defs>
+        <text
+          fill="#252122"
+          fontSize="10.5"
+          fontWeight="800"
+          letterSpacing="2.2"
+          className="font-body uppercase"
+        >
+          <textPath href="#stampCircle" startOffset="0%">
+            WORSHIP SLIDES • FAST &amp; CLEAN •
+          </textPath>
+        </text>
+      </svg>
+      <span className="absolute w-5 h-5 rounded-full bg-[#252122]" />
+    </div>
+  )
+}
+
+function getDomain(url) {
+  try {
+    return new URL(url).hostname.replace(/^www\./, '')
+  } catch {
+    return ''
+  }
+}
 
 function App() {
   const [songs, setSongs] = useState([''])
@@ -56,6 +91,7 @@ function App() {
   const [loading, setLoading] = useState(false)
   const [loadingMessage, setLoadingMessage] = useState('')
   const [error, setError] = useState('')
+  const [successToast, setSuccessToast] = useState('')
   const [currentSongIndex, setCurrentSongIndex] = useState(0)
   const [validSongs, setValidSongs] = useState([])
   const [selectedUrls, setSelectedUrls] = useState([])
@@ -65,45 +101,97 @@ function App() {
   const [manualInputSongName, setManualInputSongName] = useState('')
   const [manualLyricsText, setManualLyricsText] = useState('')
   const [showManualInput, setShowManualInput] = useState(false)
-  const [preloadedLyrics, setPreloadedLyrics] = useState({}) // Cache for preloaded lyrics
-  const [preloadingUrls, setPreloadingUrls] = useState(new Set()) // Track URLs being preloaded
+  const [preloadedLyrics, setPreloadedLyrics] = useState({})
+  const [preloadingUrls, setPreloadingUrls] = useState(new Set())
+  const [previewSong, setPreviewSong] = useState(null)
+  const [previewStartIndex, setPreviewStartIndex] = useState(0)
+  const [saveStates, setSaveStates] = useState({})
+  const [libraryCandidates, setLibraryCandidates] = useState({})
 
-  // Cycle through loading messages
+  const inputRefs = useRef([])
+
   useEffect(() => {
     if (loading) {
-      const initialMessage = christianLoadingMessages[Math.floor(Math.random() * christianLoadingMessages.length)]
+      const initialMessage =
+        christianLoadingMessages[Math.floor(Math.random() * christianLoadingMessages.length)]
       setLoadingMessage(initialMessage)
 
       const interval = setInterval(() => {
-        const randomMessage = christianLoadingMessages[Math.floor(Math.random() * christianLoadingMessages.length)]
+        const randomMessage =
+          christianLoadingMessages[Math.floor(Math.random() * christianLoadingMessages.length)]
         setLoadingMessage(randomMessage)
-      }, 2000)
+      }, 2200)
 
       return () => clearInterval(interval)
     }
   }, [loading])
 
+  useEffect(() => {
+    if (!successToast) return
+    const timer = setTimeout(() => setSuccessToast(''), 5000)
+    return () => clearTimeout(timer)
+  }, [successToast])
+
+  const filledSongCount = songs.filter((s) => s.trim() !== '').length
+
   const handleSongChange = (index, value) => {
     const newSongs = [...songs]
     newSongs[index] = value
-    setSongs(newSongs)
-
-    if (index === songs.length - 1 && value.trim() !== '') {
-      setSongs([...newSongs, ''])
+    if (index === newSongs.length - 1 && value.trim() !== '') {
+      newSongs.push('')
     }
+    setSongs(newSongs)
   }
 
-  const handleKeyDown = (e) => {
+  const handleRemoveSongRow = (index) => {
+    if (songs.length <= 1) {
+      setSongs([''])
+      return
+    }
+    const next = songs.filter((_, i) => i !== index)
+    if (next.length === 0 || next[next.length - 1].trim() !== '') {
+      next.push('')
+    }
+    setSongs(next)
+  }
+
+  // Postel's Law: pasting a multi-line setlist splits cleanly into separate song rows
+  const handleSongPaste = (index, e) => {
+    const pasted = e.clipboardData.getData('text')
+    if (!pasted || !pasted.includes('\n')) return
+
+    const lines = pasted
+      .split(/\r?\n/)
+      .map((l) => l.replace(/^\s*(?:\d+[.)]\s*|[-•*]\s*)/, '').trim())
+      .filter(Boolean)
+
+    if (lines.length <= 1) return
+    e.preventDefault()
+
+    const before = songs.slice(0, index)
+    const after = songs.slice(index + 1).filter((s) => s.trim() !== '')
+    setSongs([...before, ...lines, ...after, ''])
+  }
+
+  const handleKeyDown = (index, e) => {
     if ((e.ctrlKey || e.metaKey) && e.key === 'Enter') {
       e.preventDefault()
-      if (!loading && songs.some(s => s.trim() !== '')) {
+      if (!loading && songs.some((s) => s.trim() !== '')) {
         handleSearch()
+      }
+      return
+    }
+    if (e.key === 'Enter' && !e.shiftKey) {
+      e.preventDefault()
+      const nextInput = inputRefs.current[index + 1]
+      if (nextInput) {
+        nextInput.focus()
       }
     }
   }
 
   const handleSearch = async () => {
-    const filteredSongs = songs.filter(song => song.trim() !== '')
+    const filteredSongs = songs.filter((song) => song.trim() !== '')
 
     if (filteredSongs.length === 0) {
       setError('Please enter at least one song name')
@@ -111,25 +199,77 @@ function App() {
     }
 
     setError('')
+    setSuccessToast('')
     setLoading(true)
     setCurrentSongIndex(0)
-    setValidSongs(filteredSongs)
     setSelectedUrls([])
-    setPreloadedLyrics({}) // Clear preloaded cache
+    setExtractedSongs([])
+    setPreloadedLyrics({})
     setPreloadingUrls(new Set())
-    setLoadingMessage(`Searching for all ${filteredSongs.length} songs...`)
+    setSaveStates({})
+    setLibraryCandidates({})
+    setLoadingMessage('Checking your saved library...')
 
     try {
+      let autoHits = []
+      let candidates = {}
+      try {
+        const cacheResp = await axios.post('/api/cache/check-batch', {
+          song_names: filteredSongs,
+        })
+        autoHits = cacheResp.data?.auto_hits || []
+        candidates = cacheResp.data?.candidates || {}
+      } catch (e) {
+        console.log('cache check failed (continuing):', e)
+      }
+
+      setLibraryCandidates(candidates)
+
+      const cachedNames = new Set(autoHits.map((c) => c.song_name))
+      const cachedExtracted = autoHits.map((c) => ({
+        success: true,
+        title: c.title,
+        artist: c.artist,
+        lyrics: c.lyrics,
+        songName: c.song_name,
+        originalUrl: c.source_url || 'cached',
+        fromCache: true,
+        cachedId: c.id,
+      }))
+      const cachedSelections = autoHits.map((c) => ({
+        song: c.song_name,
+        url: 'cached',
+      }))
+
+      const remaining = filteredSongs.filter((s) => !cachedNames.has(s))
+
+      if (remaining.length === 0) {
+        setExtractedSongs(cachedExtracted)
+        setSelectedUrls(cachedSelections)
+        setValidSongs(filteredSongs)
+        setCurrentStep('review')
+        return
+      }
+
+      setLoadingMessage(
+        autoHits.length > 0
+          ? `${autoHits.length} from library, searching ${remaining.length} more...`
+          : `Searching for ${remaining.length} song${remaining.length > 1 ? 's' : ''}...`
+      )
+
       const response = await axios.post('/api/search-batch', {
-        song_names: filteredSongs
+        song_names: remaining,
       })
 
       const newHistory = {}
-      response.data.forEach(songResult => {
+      response.data.forEach((songResult) => {
         newHistory[songResult.song_name] = songResult.results
       })
       setSongSearchHistory(newHistory)
 
+      setExtractedSongs(cachedExtracted)
+      setSelectedUrls(cachedSelections)
+      setValidSongs(remaining)
       setSearchResults(response.data[0].results)
       setCurrentStep('select')
     } catch (err) {
@@ -139,40 +279,73 @@ function App() {
     }
   }
 
-  // Preload lyrics in the background (fire and forget)
   const preloadLyrics = async (url, songName) => {
-    // Skip if already preloaded or currently preloading
     if (preloadedLyrics[url] || preloadingUrls.has(url)) {
       return
     }
 
-    // Mark as preloading
-    setPreloadingUrls(prev => new Set([...prev, url]))
+    setPreloadingUrls((prev) => new Set([...prev, url]))
 
     try {
       const response = await axios.post('/api/extract-lyrics', {
-        urls: [url]
+        urls: [url],
       })
 
       if (response.data && response.data[0]) {
-        setPreloadedLyrics(prev => ({
+        setPreloadedLyrics((prev) => ({
           ...prev,
           [url]: {
             ...response.data[0],
             songName: songName,
-            originalUrl: url
-          }
+            originalUrl: url,
+          },
         }))
       }
     } catch (err) {
       console.log('Preload failed for:', url, err)
-      // Silently fail - will be retried during final validation
     } finally {
-      setPreloadingUrls(prev => {
+      setPreloadingUrls((prev) => {
         const newSet = new Set(prev)
         newSet.delete(url)
         return newSet
       })
+    }
+  }
+
+  const handleSelectLibraryCandidate = async (candidate) => {
+    const currentSong = validSongs[currentSongIndex]
+    const entry = {
+      success: true,
+      title: candidate.title,
+      artist: candidate.artist,
+      lyrics: candidate.lyrics,
+      songName: currentSong,
+      originalUrl: candidate.source_url || 'cached',
+      fromCache: true,
+      cachedId: candidate.id,
+    }
+
+    const updatedExtracted = [
+      ...extractedSongs.filter((s) => s.songName !== currentSong),
+      entry,
+    ]
+    const newSelectedUrls = [
+      ...selectedUrls.filter((s) => s.song !== currentSong),
+      { song: currentSong, url: 'cached' },
+    ]
+
+    setExtractedSongs(updatedExtracted)
+    setSelectedUrls(newSelectedUrls)
+
+    axios.post(`/api/cache/${candidate.id}/use`).catch(() => {})
+
+    const nextIndex = currentSongIndex + 1
+    if (nextIndex < validSongs.length) {
+      setCurrentSongIndex(nextIndex)
+      setSearchResults(songSearchHistory[validSongs[nextIndex]] || [])
+      setCurrentStep('select')
+    } else {
+      await validateLyricsWithPreloaded(newSelectedUrls, updatedExtracted)
     }
   }
 
@@ -181,17 +354,14 @@ function App() {
     const newSelectedUrls = [...selectedUrls, { song: currentSong, url }]
     setSelectedUrls(newSelectedUrls)
 
-    // Start preloading lyrics for the selected URL in the background
-    preloadLyrics(url, currentSong)
-
     const nextIndex = currentSongIndex + 1
 
     if (nextIndex < validSongs.length) {
+      preloadLyrics(url, currentSong)
       setCurrentSongIndex(nextIndex)
       setSearchResults(songSearchHistory[validSongs[nextIndex]])
       setCurrentStep('select')
     } else {
-      // All songs selected - use preloaded lyrics where available
       await validateLyricsWithPreloaded(newSelectedUrls)
     }
   }
@@ -208,8 +378,8 @@ function App() {
   }
 
   const handleRemoveSong = (songName) => {
-    setExtractedSongs(extractedSongs.filter(s => s.songName !== songName))
-    setSelectedUrls(selectedUrls.filter(s => s.song !== songName))
+    setExtractedSongs(extractedSongs.filter((s) => s.songName !== songName))
+    setSelectedUrls(selectedUrls.filter((s) => s.song !== songName))
   }
 
   const handleManualInput = (songName) => {
@@ -231,11 +401,11 @@ function App() {
       const response = await axios.post('/api/manual-lyrics', {
         title: manualInputSongName,
         lyrics: manualLyricsText,
-        clean_formatting: true
+        clean_formatting: true,
       })
 
       if (response.data.success) {
-        const existingIndex = extractedSongs.findIndex(s => s.songName === manualInputSongName)
+        const existingIndex = extractedSongs.findIndex((s) => s.songName === manualInputSongName)
 
         const manualEntry = {
           success: true,
@@ -243,7 +413,7 @@ function App() {
           lyrics: response.data.lyrics,
           songName: manualInputSongName,
           originalUrl: 'manual-input',
-          url: 'manual-input'
+          url: 'manual-input',
         }
 
         if (existingIndex >= 0) {
@@ -254,21 +424,21 @@ function App() {
           setExtractedSongs([...extractedSongs, manualEntry])
         }
 
-        const urlIndex = selectedUrls.findIndex(s => s.song === manualInputSongName)
+        const urlIndex = selectedUrls.findIndex((s) => s.song === manualInputSongName)
+        let nextSelectedUrls
         if (urlIndex >= 0) {
-          const updatedUrls = [...selectedUrls]
-          updatedUrls[urlIndex] = { song: manualInputSongName, url: 'manual-input' }
-          setSelectedUrls(updatedUrls)
+          nextSelectedUrls = [...selectedUrls]
+          nextSelectedUrls[urlIndex] = { song: manualInputSongName, url: 'manual-input' }
         } else {
-          setSelectedUrls([...selectedUrls, { song: manualInputSongName, url: 'manual-input' }])
+          nextSelectedUrls = [...selectedUrls, { song: manualInputSongName, url: 'manual-input' }]
         }
+        setSelectedUrls(nextSelectedUrls)
 
         setShowManualInput(false)
         setManualInputSongName('')
         setManualLyricsText('')
         setError('')
 
-        // If in select step, advance to next song or proceed to extraction
         if (currentStep === 'select') {
           if (currentSongIndex < validSongs.length - 1) {
             const nextIndex = currentSongIndex + 1
@@ -277,13 +447,10 @@ function App() {
               setSearchResults(songSearchHistory[validSongs[nextIndex]])
             }
           } else {
-            // All songs done, proceed to review with what we have
-            // Need to extract lyrics for songs that have URLs selected
-            const songsWithUrls = selectedUrls.filter(s => s.url !== 'manual-input')
+            const songsWithUrls = nextSelectedUrls.filter((s) => s.url !== 'manual-input')
             if (songsWithUrls.length > 0) {
               await validateLyrics(songsWithUrls)
             } else {
-              // All songs were manual, go to review
               setCurrentStep('review')
             }
           }
@@ -303,15 +470,14 @@ function App() {
 
     try {
       const response = await axios.post('/api/search-all', {
-        song_name: songName
+        song_name: songName,
       })
 
       if (response.data && response.data.length > 0) {
         setSearchResults(response.data)
-        // Update cache with expanded results
-        setSongSearchHistory(prev => ({
+        setSongSearchHistory((prev) => ({
           ...prev,
-          [songName]: response.data
+          [songName]: response.data,
         }))
       } else {
         setError('No additional results found. Try entering lyrics manually.')
@@ -325,7 +491,6 @@ function App() {
 
   const handleReselectResult = async (url) => {
     const songName = reselectingSongName || validSongs[currentSongIndex]
-
     if (loading) return
 
     setLoading(true)
@@ -333,11 +498,10 @@ function App() {
 
     try {
       const response = await axios.post('/api/extract-lyrics', {
-        urls: [url]
+        urls: [url],
       })
 
-      const existingUrlIndex = selectedUrls.findIndex(s => s.song === songName)
-
+      const existingUrlIndex = selectedUrls.findIndex((s) => s.song === songName)
       let updatedUrls
       if (existingUrlIndex >= 0) {
         updatedUrls = [...selectedUrls]
@@ -347,22 +511,24 @@ function App() {
       }
       setSelectedUrls(updatedUrls)
 
-      const existingExtractedIndex = extractedSongs.findIndex(s => s.songName === songName)
-
+      const existingExtractedIndex = extractedSongs.findIndex((s) => s.songName === songName)
       let updatedExtracted
       if (existingExtractedIndex >= 0) {
         updatedExtracted = [...extractedSongs]
         updatedExtracted[existingExtractedIndex] = {
           ...response.data[0],
           songName: songName,
-          originalUrl: url
+          originalUrl: url,
         }
       } else {
-        updatedExtracted = [...extractedSongs, {
-          ...response.data[0],
-          songName: songName,
-          originalUrl: url
-        }]
+        updatedExtracted = [
+          ...extractedSongs,
+          {
+            ...response.data[0],
+            songName: songName,
+            originalUrl: url,
+          },
+        ]
       }
 
       setExtractedSongs(updatedExtracted)
@@ -382,13 +548,13 @@ function App() {
 
     try {
       const response = await axios.post('/api/extract-lyrics', {
-        urls: songUrls.map(s => s.url)
+        urls: songUrls.map((s) => s.url),
       })
 
       const results = response.data.map((result, index) => ({
         ...result,
         songName: songUrls[index].song,
-        originalUrl: songUrls[index].url
+        originalUrl: songUrls[index].url,
       }))
 
       setExtractedSongs(results)
@@ -400,60 +566,54 @@ function App() {
     }
   }
 
-  // Optimized validation that uses preloaded lyrics
-  const validateLyricsWithPreloaded = async (songUrls) => {
+  const validateLyricsWithPreloaded = async (songUrls, existingSongsOverride = null) => {
     setLoading(true)
     setError('')
     setLoadingMessage('Finalizing lyrics extraction...')
+
+    const currentExtracted = existingSongsOverride || extractedSongs
 
     try {
       const results = []
       const urlsToFetch = []
       const urlsToFetchIndices = []
 
-      // Check which URLs already have preloaded lyrics
       songUrls.forEach((item, index) => {
-        if (item.url === 'manual-input') {
-          // Skip manual inputs - they're already in extractedSongs
-          const existing = extractedSongs.find(s => s.songName === item.song)
+        const existing = currentExtracted.find((s) => s.songName === item.song && s.success)
+        if (item.url === 'manual-input' || item.url === 'cached' || existing?.fromCache) {
           if (existing) {
             results[index] = existing
           }
         } else if (preloadedLyrics[item.url]) {
-          // Use preloaded lyrics
           results[index] = preloadedLyrics[item.url]
         } else {
-          // Need to fetch this one
           urlsToFetch.push(item.url)
           urlsToFetchIndices.push({ index, song: item.song, url: item.url })
         }
       })
 
-      // Fetch any URLs that weren't preloaded
       if (urlsToFetch.length > 0) {
-        setLoadingMessage(`Extracting ${urlsToFetch.length} remaining song${urlsToFetch.length > 1 ? 's' : ''}...`)
+        setLoadingMessage(
+          `Extracting ${urlsToFetch.length} remaining song${urlsToFetch.length > 1 ? 's' : ''}...`
+        )
 
         const response = await axios.post('/api/extract-lyrics', {
-          urls: urlsToFetch
+          urls: urlsToFetch,
         })
 
-        // Merge fetched results
         response.data.forEach((result, fetchIndex) => {
           const { index, song, url } = urlsToFetchIndices[fetchIndex]
           results[index] = {
             ...result,
             songName: song,
-            originalUrl: url
+            originalUrl: url,
           }
         })
       }
 
-      // Filter out undefined entries and set results
-      const finalResults = results.filter(r => r !== undefined)
+      const finalResults = results.filter((r) => r !== undefined)
       setExtractedSongs(finalResults)
       setCurrentStep('review')
-
-      // Clear preloaded cache
       setPreloadedLyrics({})
     } catch (err) {
       setError(err.response?.data?.detail || 'Error validating lyrics')
@@ -462,11 +622,55 @@ function App() {
     }
   }
 
-  const handleGenerate = async () => {
+  const saveSongToCache = async (song, { markSaved = false } = {}) => {
+    if (!song?.success || !song?.lyrics) return
+    const songName = song.songName || song.title
+    try {
+      if (markSaved) {
+        setSaveStates((prev) => ({ ...prev, [songName]: 'saving' }))
+      }
+      await axios.post('/api/cache/save', {
+        song_name: songName,
+        title: song.title,
+        lyrics: song.lyrics,
+        artist: song.artist || null,
+        song_id: song.cachedId || null,
+        source_url:
+          song.originalUrl && song.originalUrl !== 'cached' && song.originalUrl !== 'studio'
+            ? song.originalUrl
+            : null,
+      })
+      if (markSaved) {
+        setSaveStates((prev) => ({ ...prev, [songName]: 'saved' }))
+      }
+    } catch (e) {
+      console.log('cache save failed for', songName, e)
+      if (markSaved) {
+        setSaveStates((prev) => ({ ...prev, [songName]: 'idle' }))
+      }
+    }
+  }
+
+  const handleSaveFromPreview = async () => {
+    if (!previewSong) return
+    await saveSongToCache(previewSong, { markSaved: true })
+  }
+
+  const handlePreviewLyricsChange = (newLyrics) => {
+    if (!previewSong) return
+    const updated = { ...previewSong, lyrics: newLyrics }
+    setPreviewSong(updated)
+    setExtractedSongs((prev) =>
+      prev.map((s) => (s.songName === previewSong.songName ? { ...s, lyrics: newLyrics } : s))
+    )
+    setSaveStates((prev) => ({ ...prev, [previewSong.songName]: 'idle' }))
+  }
+
+  const handleGenerate = async (customSongs = null) => {
     setLoading(true)
     setError('')
 
-    const successfulSongs = extractedSongs.filter(s => s.success)
+    const successfulSongs = (customSongs || extractedSongs).filter((s) => s.success)
 
     if (successfulSongs.length === 0) {
       setError('No valid songs to generate presentation')
@@ -475,15 +679,19 @@ function App() {
     }
 
     try {
-      const response = await axios.post('/api/generate', {
-        urls: successfulSongs.map(s => s.originalUrl),
-        validated_songs: successfulSongs.map(s => ({
-          title: s.title,
-          lyrics: s.lyrics
-        }))
-      }, {
-        responseType: 'blob'
-      })
+      const response = await axios.post(
+        '/api/generate',
+        {
+          urls: successfulSongs.map((s) => s.originalUrl || 'studio'),
+          validated_songs: successfulSongs.map((s) => ({
+            title: s.title,
+            lyrics: s.lyrics,
+          })),
+        },
+        {
+          responseType: 'blob',
+        }
+      )
 
       const url = window.URL.createObjectURL(new Blob([response.data]))
       const link = document.createElement('a')
@@ -493,18 +701,22 @@ function App() {
       link.click()
       link.remove()
 
-      // Reset
+      await Promise.allSettled(successfulSongs.map((song) => saveSongToCache(song)))
+
       setSongs([''])
       setCurrentStep('input')
       setSearchResults([])
       setSelectedUrls([])
       setValidSongs([])
       setCurrentSongIndex(0)
-      setLinesPerSlide(4)
       setExtractedSongs([])
       setSongSearchHistory({})
+      setLibraryCandidates({})
       setPreloadedLyrics({})
       setPreloadingUrls(new Set())
+      setSuccessToast(
+        `Downloaded ${successfulSongs.length} song${successfulSongs.length > 1 ? 's' : ''} as PPTX & saved to your library.`
+      )
     } catch (err) {
       setError(err.response?.data?.detail || 'Error generating presentation')
     } finally {
@@ -512,371 +724,485 @@ function App() {
     }
   }
 
+  const activeSongName =
+    currentStep === 'reselect'
+      ? reselectingSongName || validSongs[currentSongIndex]
+      : validSongs[currentSongIndex]
+  const currentCandidates = libraryCandidates[validSongs[currentSongIndex]] || []
+  const selectProgressPct =
+    validSongs.length > 0 ? Math.round(((currentSongIndex + 1) / validSongs.length) * 100) : 0
+
   return (
-    <div className="w-full">
+    <div className="min-h-screen w-full bg-[#f4f0ec] text-[#252122] flex flex-col">
       {/* Loading Overlay */}
-      <AnimatePresence>
-        {loading && <LoadingOverlay message={loadingMessage} />}
-      </AnimatePresence>
+      <AnimatePresence>{loading && <LoadingOverlay message={loadingMessage} />}</AnimatePresence>
 
-      {/* Main Container */}
-      <FadeIn>
-        <div className="bg-white rounded-3xl shadow-2xl p-8 md:p-12">
-          {/* Header */}
-          <div className="text-center mb-8">
-            <div className="flex items-center justify-center gap-3 mb-3">
-              <Music className="text-blue-500" size={32} />
-              <h1 className="text-4xl font-bold text-gray-900">Lyrics to Slides</h1>
-              <Sparkles className="text-yellow-500" size={32} />
+      {/* Full-screen Slide Studio */}
+      {currentStep === 'review' && (
+        <SlideStudio
+          songs={extractedSongs}
+          loading={loading}
+          onDownload={(groupedSongs) => handleGenerate(groupedSongs)}
+          onBack={() => {
+            if (validSongs.length > 0) {
+              const firstName = validSongs[0]
+              setCurrentSongIndex(0)
+              setSearchResults(songSearchHistory[firstName] || [])
+              setCurrentStep('select')
+            } else {
+              setCurrentStep('input')
+            }
+          }}
+          onReselect={handleReselect}
+          onManualInput={handleManualInput}
+          onRemove={handleRemoveSong}
+        />
+      )}
+
+      {/* Main Layout (Input / Select / Reselect) */}
+      {currentStep !== 'review' && (
+        <>
+          {/* Top Brand Bar */}
+          <header className="w-full border-b border-[#d8cec6] bg-[#f4f0ec]/90 backdrop-blur-sm sticky top-0 z-20">
+            <div className="max-w-5xl mx-auto px-5 sm:px-8 h-16 flex items-center justify-between">
+              <button
+                type="button"
+                onClick={() => {
+                  if (currentStep !== 'input' && !loading) {
+                    setError('')
+                    setCurrentStep('input')
+                  }
+                }}
+                className="font-display text-2xl tracking-wide text-[#252122] hover:text-[#fc5702] transition-colors cursor-pointer"
+              >
+                LYRICS TO SLIDES
+              </button>
+
+              <div className="flex items-center gap-3">
+                <span className="hidden sm:inline-flex items-center gap-1.5 font-ui text-xs font-semibold uppercase tracking-wider text-[#6e686a]">
+                  <Zap size={13} className="text-[#fc5702]" />
+                  16:9 Worship PPTX
+                </span>
+                {currentStep === 'input' && filledSongCount > 0 && (
+                  <Button size="sm" onClick={handleSearch} disabled={loading}>
+                    Build {filledSongCount}
+                    <ArrowRight size={14} className="arrow-nudge" />
+                  </Button>
+                )}
+              </div>
             </div>
-            <p className="text-gray-600">Create beautiful worship presentations in minutes</p>
-          </div>
+          </header>
 
-          {/* Progress Steps */}
-          {currentStep !== 'input' && currentStep !== 'reselect' && (
-            <ProgressSteps currentStep={currentStep} />
-          )}
-
-          {/* Error Message */}
-          {error && (
-            <FadeIn>
-              <div className="mb-6 p-4 bg-red-50 border-2 border-red-200 rounded-xl flex items-start gap-3">
-                <AlertCircle className="text-red-500 flex-shrink-0" size={20} />
-                <p className="text-red-700 text-sm font-medium">{error}</p>
-              </div>
-            </FadeIn>
-          )}
-
-          {/* Step Content */}
-          <PageTransition pageKey={currentStep}>
-            {/* INPUT STEP */}
-            {currentStep === 'input' && (
-              <div className="space-y-4">
-                <FadeIn delay={0.1}>
-                  <div className="space-y-3">
-                    {songs.map((song, index) => (
-                      <FadeIn key={index} delay={index * 0.05}>
-                        <Input
-                          type="text"
-                          placeholder="Enter song name (e.g., Amazing Grace)"
-                          value={song}
-                          onChange={(e) => handleSongChange(index, e.target.value)}
-                          onKeyDown={handleKeyDown}
-                        />
-                      </FadeIn>
-                    ))}
+          {/* Main Content */}
+          <main className="flex-1 w-full max-w-4xl mx-auto px-5 sm:px-8 py-10 sm:py-14">
+            {/* Success Toast (Peak-End Rule) */}
+            <AnimatePresence>
+              {successToast && (
+                <motion.div
+                  initial={{ opacity: 0, y: -10 }}
+                  animate={{ opacity: 1, y: 0 }}
+                  exit={{ opacity: 0, y: -10 }}
+                  className="mb-8 px-5 py-3.5 rounded-2xl bg-[#25d572] border-2 border-[#252122] brutal-shadow-sm flex items-center justify-between gap-3"
+                >
+                  <div className="flex items-center gap-2.5 text-sm font-bold text-[#252122]">
+                    <CheckCircle2 size={18} strokeWidth={2.5} />
+                    <span>{successToast}</span>
                   </div>
-                </FadeIn>
-
-                <FadeIn delay={0.3}>
-                  <Button
-                    onClick={handleSearch}
-                    disabled={loading || songs.every(s => s.trim() === '')}
-                    className="w-full"
-                    size="lg"
+                  <button
+                    onClick={() => setSuccessToast('')}
+                    aria-label="Dismiss message"
+                    className="p-1 rounded-full hover:bg-[#252122]/10 transition-colors cursor-pointer"
                   >
-                    <Search size={20} />
-                    Search for Songs
-                    <span className="text-xs opacity-80 ml-2 px-2 py-1 bg-white/20 rounded">
-                      Ctrl + Enter
-                    </span>
-                  </Button>
-                </FadeIn>
-              </div>
-            )}
+                    <X size={16} />
+                  </button>
+                </motion.div>
+              )}
+            </AnimatePresence>
 
-            {/* SELECT STEP */}
-            {currentStep === 'select' && (
-              <div>
-                <div className="text-center mb-6">
-                  <Badge variant="info" className="text-base px-4 py-2">
-                    Song {currentSongIndex + 1} of {validSongs.length}
-                  </Badge>
-                  <h2 className="text-2xl font-semibold text-gray-900 mt-3">
-                    Select source for "{validSongs[currentSongIndex]}"
-                  </h2>
-                  {/* Preloading indicator */}
-                  {(preloadingUrls.size > 0 || Object.keys(preloadedLyrics).length > 0) && (
-                    <p className="text-sm text-green-600 mt-2 flex items-center justify-center gap-2">
-                      <span className="inline-block w-2 h-2 bg-green-500 rounded-full animate-pulse"></span>
-                      {preloadingUrls.size > 0
-                        ? `Extracting lyrics in background (${Object.keys(preloadedLyrics).length} ready)...`
-                        : `${Object.keys(preloadedLyrics).length} song${Object.keys(preloadedLyrics).length !== 1 ? 's' : ''} ready`
-                      }
+            {/* Progress Steps (Select / Reselect) */}
+            {currentStep !== 'input' && <ProgressSteps currentStep={currentStep} />}
+
+            {/* Error Banner */}
+            <AnimatePresence>
+              {error && (
+                <motion.div
+                  initial={{ opacity: 0, y: -8 }}
+                  animate={{ opacity: 1, y: 0 }}
+                  exit={{ opacity: 0, y: -8 }}
+                  className="mb-6 p-4 bg-[#fc5702]/12 border-2 border-[#fc5702] rounded-2xl flex items-start justify-between gap-3"
+                >
+                  <div className="flex items-start gap-3">
+                    <AlertCircle className="text-[#fc5702] flex-shrink-0 mt-0.5" size={18} />
+                    <p className="text-[#252122] text-sm font-semibold">{error}</p>
+                  </div>
+                  <button
+                    onClick={() => setError('')}
+                    aria-label="Dismiss error"
+                    className="text-[#252122]/60 hover:text-[#252122] cursor-pointer"
+                  >
+                    <X size={16} />
+                  </button>
+                </motion.div>
+              )}
+            </AnimatePresence>
+
+            <PageTransition pageKey={currentStep}>
+              {/* ==================== INPUT STEP ==================== */}
+              {currentStep === 'input' && (
+                <div className="relative">
+                  {/* Editorial Hero */}
+                  <div className="relative text-center mb-10 sm:mb-12">
+                    {/* Tilted Sky-Blue Sticker */}
+                    <div className="inline-block mb-3 -rotate-2 animate-sticker-wipe">
+                      <span className="inline-block px-3.5 py-1 bg-[#91ceef] text-[#252122] font-ui text-xs sm:text-[13px] font-bold uppercase tracking-[0.12em] border-2 border-[#252122]">
+                        For Worship Teams
+                      </span>
+                    </div>
+
+                    <h1 className="font-display text-[52px] sm:text-[74px] md:text-[86px] leading-[0.98] text-[#252122] max-w-3xl mx-auto">
+                      NLF Chennai City Church
+                    </h1>
+                  </div>
+
+                  {/* Song List Workspace Container (Law of Common Region) */}
+                  <FadeIn delay={0.08}>
+                    <section className="bg-[#f2e9e2] rounded-[28px] border-2 border-[#252122] brutal-shadow-lg p-5 sm:p-8 max-w-2xl mx-auto">
+                      <div className="flex items-center justify-between gap-3 mb-4">
+                        <span className="font-ui text-xs font-bold uppercase tracking-[0.14em] text-[#252122]/70">
+                          Song Setlist
+                        </span>
+                        <span className="font-ui text-xs font-semibold text-[#6e686a]">
+                          {filledSongCount === 0
+                            ? 'Tip: paste a multi-line list'
+                            : `${filledSongCount} song${filledSongCount > 1 ? 's' : ''} queued`}
+                        </span>
+                      </div>
+
+                      <div className="space-y-2.5">
+                        {songs.map((song, index) => {
+                          const isFilled = song.trim() !== ''
+                          const showRemove = songs.length > 1 && (isFilled || index < songs.length - 1)
+                          return (
+                            <div key={index} className="flex items-center gap-2.5 group/row">
+                              <span
+                                className={`w-9 h-9 rounded-xl border-2 flex items-center justify-center font-ui text-xs font-bold tabular-nums flex-shrink-0 transition-colors ${
+                                  isFilled
+                                    ? 'bg-[#252122] text-[#f1e044] border-[#252122]'
+                                    : 'bg-[#f4f0ec] text-[#6e686a] border-[#d8cec6]'
+                                }`}
+                              >
+                                {String(index + 1).padStart(2, '0')}
+                              </span>
+
+                              <div className="relative flex-1">
+                                <Input
+                                  ref={(el) => (inputRefs.current[index] = el)}
+                                  type="text"
+                                  placeholder={
+                                    index === 0
+                                      ? 'e.g., Goodness of God'
+                                      : index === 1
+                                      ? 'Add another song...'
+                                      : 'Another song...'
+                                  }
+                                  value={song}
+                                  onChange={(e) => handleSongChange(index, e.target.value)}
+                                  onPaste={(e) => handleSongPaste(index, e)}
+                                  onKeyDown={(e) => handleKeyDown(index, e)}
+                                  className={showRemove ? 'pr-10' : ''}
+                                />
+                                {showRemove && (
+                                  <button
+                                    type="button"
+                                    onClick={() => handleRemoveSongRow(index)}
+                                    aria-label={`Remove song ${index + 1}`}
+                                    className="absolute right-2.5 top-1/2 -translate-y-1/2 w-7 h-7 rounded-lg flex items-center justify-center text-[#6e686a] hover:text-[#fc5702] hover:bg-[#f2e9e2] transition-colors cursor-pointer"
+                                  >
+                                    <X size={15} strokeWidth={2.5} />
+                                  </button>
+                                )}
+                              </div>
+                            </div>
+                          )
+                        })}
+                      </div>
+
+                      {/* Primary CTA (Von Restorff Effect) */}
+                      <div className="mt-6 flex flex-col sm:flex-row items-stretch sm:items-center gap-3">
+                        <Button
+                          onClick={handleSearch}
+                          disabled={loading || filledSongCount === 0}
+                          className="w-full flex-1"
+                          size="lg"
+                        >
+                          <span>
+                            {filledSongCount > 1
+                              ? `Search ${filledSongCount} Songs`
+                              : 'Search for Songs'}
+                          </span>
+                          <ArrowRight size={18} strokeWidth={2.5} className="arrow-nudge" />
+                        </Button>
+                      </div>
+
+                      <p className="mt-3 text-center font-ui text-[11px] font-semibold uppercase tracking-wider text-[#6e686a]">
+                        Press <span className="text-[#252122]">Enter</span> for next song ·{' '}
+                        <span className="text-[#252122]">⌘ / Ctrl + Enter</span> to search
+                      </p>
+                    </section>
+                  </FadeIn>
+                </div>
+              )}
+
+              {/* ==================== SELECT & RESELECT STEP ==================== */}
+              {(currentStep === 'select' || currentStep === 'reselect') && (
+                <div className="max-w-2xl mx-auto">
+                  {/* Header + Goal-Gradient Progress */}
+                  <div className="text-center mb-8">
+                    {currentStep === 'select' && (
+                      <div className="mb-3 flex flex-col items-center gap-2">
+                        <Badge variant="sky">
+                          Song {currentSongIndex + 1} of {validSongs.length}
+                        </Badge>
+                        {validSongs.length > 1 && (
+                          <div className="w-44 h-2 rounded-full bg-[#d7cdc5] border border-[#252122] overflow-hidden">
+                            <motion.div
+                              className="h-full bg-[#252122]"
+                              initial={false}
+                              animate={{ width: `${selectProgressPct}%` }}
+                              transition={{ duration: 0.25, ease: [0.22, 1, 0.36, 1] }}
+                            />
+                          </div>
+                        )}
+                      </div>
+                    )}
+
+                    <h2 className="font-display text-4xl sm:text-5xl text-[#252122] leading-[1.02]">
+                      {currentStep === 'reselect' ? 'PICK ANOTHER SOURCE' : 'SELECT LYRICS SOURCE'}
+                    </h2>
+                    <p className="mt-2.5 text-base font-semibold text-[#252122]/75">
+                      For{' '}
+                      <span className="px-2 py-0.5 rounded-lg bg-[#f1e044] text-[#252122] border border-[#252122]">
+                        {activeSongName}
+                      </span>
                     </p>
-                  )}
-                </div>
 
-                <StaggeredList className="space-y-3">
-                  {searchResults.map((result, index) => (
-                    <StaggeredItem key={index} onClick={() => !loading && handleSelectResult(result.link)}>
-                      <Card hover={!loading} className={loading ? 'opacity-50 cursor-not-allowed' : ''}>
-                        <CardHeader>
-                          <CardTitle>{result.title}</CardTitle>
-                        </CardHeader>
-                        <CardContent>
-                          <p className="line-clamp-2">{result.snippet}</p>
-                        </CardContent>
-                      </Card>
-                    </StaggeredItem>
-                  ))}
-                </StaggeredList>
-
-                {/* Alternative options when search results aren't good enough */}
-                <div className="mt-6 pt-4 border-t border-gray-200">
-                  <p className="text-gray-500 text-sm mb-3">Not finding what you need?</p>
-                  <div className="flex flex-wrap gap-2">
-                    <Button
-                      variant="secondary"
-                      onClick={() => handleSearchAllSites(validSongs[currentSongIndex])}
-                      disabled={loading}
-                    >
-                      Search All Sites
-                    </Button>
-                    <Button
-                      variant="ghost"
-                      onClick={() => handleManualInput(validSongs[currentSongIndex])}
-                      disabled={loading}
-                    >
-                      Enter Manually
-                    </Button>
+                    {/* Preloading status pill (Doherty Threshold feedback) */}
+                    {currentStep === 'select' &&
+                      (preloadingUrls.size > 0 || Object.keys(preloadedLyrics).length > 0) && (
+                        <div className="mt-3 inline-flex items-center gap-2 px-3 py-1 rounded-full bg-[#25d572]/20 border border-[#252122]/30 text-xs font-semibold text-[#252122]">
+                          <span className="w-2 h-2 rounded-full bg-[#25d572] border border-[#252122] animate-pulse" />
+                          {preloadingUrls.size > 0
+                            ? `Preloading lyrics in background (${Object.keys(preloadedLyrics).length} ready)`
+                            : `${Object.keys(preloadedLyrics).length} song${
+                                Object.keys(preloadedLyrics).length !== 1 ? 's' : ''
+                              } preloaded`}
+                        </div>
+                      )}
                   </div>
-                </div>
 
-                <div className="mt-6">
-                  <Button
-                    variant="secondary"
-                    onClick={() => {
-                      setError('')
-                      if (currentSongIndex > 0) {
-                        // Go to previous song
-                        const prevIndex = currentSongIndex - 1
-                        setCurrentSongIndex(prevIndex)
-                        setSearchResults(songSearchHistory[validSongs[prevIndex]] || [])
-                      } else {
-                        // At first song, go back to input
-                        setCurrentStep('input')
-                      }
-                    }}
-                    disabled={loading}
-                  >
-                    Back
-                  </Button>
-                </div>
-              </div>
-            )}
+                  {/* Saved Library Candidates (Law of Common Region) */}
+                  {currentCandidates.length > 0 && (
+                    <section className="mb-7 p-5 rounded-3xl bg-[#25d572]/15 border-2 border-[#252122]">
+                      <div className="flex items-center gap-2 mb-3">
+                        <BookmarkCheck size={16} className="text-[#252122]" strokeWidth={2.5} />
+                        <span className="font-ui text-xs font-bold uppercase tracking-[0.14em] text-[#252122]">
+                          Saved in Your Library · Instant
+                        </span>
+                      </div>
 
-            {/* REVIEW STEP */}
-            {currentStep === 'review' && (
-              <div>
-                <h2 className="text-2xl font-semibold text-gray-900 mb-6 text-center">
-                  Review Extracted Lyrics
-                </h2>
-
-                <StaggeredList className="space-y-4">
-                  {extractedSongs.map((song, index) => (
-                    <StaggeredItem key={index}>
-                      <Card
-                        hover={false}
-                        className={`${
-                          song.success
-                            ? 'border-green-300 bg-gradient-to-br from-white to-green-50'
-                            : 'border-red-300 bg-gradient-to-br from-white to-red-50'
-                        }`}
-                      >
-                        <div className="flex items-start gap-4">
+                      <div className="space-y-2.5">
+                        {currentCandidates.map((cand) => (
                           <div
-                            className={`flex-shrink-0 w-12 h-12 rounded-full flex items-center justify-center ${
-                              song.success ? 'bg-green-100' : 'bg-red-100'
+                            key={cand.id}
+                            role="button"
+                            tabIndex={0}
+                            onClick={() => !loading && handleSelectLibraryCandidate(cand)}
+                            onKeyDown={(e) => {
+                              if ((e.key === 'Enter' || e.key === ' ') && !loading) {
+                                e.preventDefault()
+                                handleSelectLibraryCandidate(cand)
+                              }
+                            }}
+                            className={`p-4 rounded-2xl bg-white border-2 border-[#252122] brutal-shadow-sm brutal-press-sm cursor-pointer ${
+                              loading ? 'opacity-50 cursor-not-allowed' : ''
                             }`}
                           >
-                            {song.success ? (
-                              <CheckCircle className="text-green-600" size={24} />
-                            ) : (
-                              <AlertCircle className="text-red-600" size={24} />
+                            <div className="flex items-center justify-between gap-3 mb-1">
+                              <span className="font-bold text-[#252122]">{cand.title}</span>
+                              <Badge variant="success" className="flex-shrink-0">
+                                {cand.match_type === 'other_version'
+                                  ? 'Other version'
+                                  : cand.match_type === 'lyric_match'
+                                  ? 'Lyric match'
+                                  : 'Instant'}
+                              </Badge>
+                            </div>
+                            {cand.first_lines && (
+                              <p className="text-sm text-[#252122]/70 font-medium line-clamp-1">
+                                {cand.first_lines}
+                              </p>
                             )}
                           </div>
-
-                          <div className="flex-1">
-                            <h3 className="text-lg font-semibold text-gray-900 mb-2">
-                              {song.success ? song.title : song.songName}
-                            </h3>
-
-                            {song.success ? (
-                              <div>
-                                <p className="text-green-700 font-medium flex items-center gap-2 mb-3">
-                                  <CheckCircle size={16} />
-                                  Lyrics extracted successfully
-                                </p>
-                                <div className="flex flex-wrap gap-2">
-                                  <Button
-                                    size="sm"
-                                    variant="ghost"
-                                    onClick={() => {
-                                      setManualInputSongName(song.songName)
-                                      setManualLyricsText(song.lyrics || '')
-                                      setShowManualInput(true)
-                                    }}
-                                  >
-                                    Edit Lyrics
-                                  </Button>
-                                  <Button
-                                    size="sm"
-                                    variant="ghost"
-                                    onClick={() => handleReselect(song.songName)}
-                                  >
-                                    Try Different Source
-                                  </Button>
-                                </div>
-                              </div>
-                            ) : (
-                              <div>
-                                <p className="text-red-700 mb-4">{song.error || 'No lyrics found'}</p>
-                                <div className="flex flex-wrap gap-2">
-                                  <Button
-                                    size="sm"
-                                    onClick={() => handleReselect(song.songName)}
-                                  >
-                                    Try Different Source
-                                  </Button>
-                                  <Button
-                                    size="sm"
-                                    variant="ghost"
-                                    onClick={() => handleManualInput(song.songName)}
-                                  >
-                                    Enter Manually
-                                  </Button>
-                                  <Button
-                                    size="sm"
-                                    variant="danger"
-                                    onClick={() => handleRemoveSong(song.songName)}
-                                  >
-                                    Remove Song
-                                  </Button>
-                                </div>
-                              </div>
-                            )}
-                          </div>
-                        </div>
-                      </Card>
-                    </StaggeredItem>
-                  ))}
-                </StaggeredList>
-
-                <div className="mt-8 flex gap-3">
-                  <Button
-                    variant="secondary"
-                    onClick={() => {
-                      setCurrentStep('input')
-                      setExtractedSongs([])
-                    }}
-                  >
-                    Start Over
-                  </Button>
-
-                  {extractedSongs.some(s => s.success) && (
-                    <Button
-                      className="flex-1"
-                      onClick={handleGenerate}
-                      disabled={loading}
-                    >
-                      <Sparkles size={20} />
-                      Generate Presentation ({extractedSongs.filter(s => s.success).length} Song
-                      {extractedSongs.filter(s => s.success).length !== 1 ? 's' : ''})
-                    </Button>
+                        ))}
+                      </div>
+                    </section>
                   )}
+
+                  {/* Web Search Results */}
+                  <div>
+                    {currentCandidates.length > 0 && (
+                      <p className="font-ui text-xs font-bold uppercase tracking-[0.14em] text-[#6e686a] mb-3 px-1">
+                        Or pick a fresh version from the web
+                      </p>
+                    )}
+
+                    <StaggeredList className="space-y-3">
+                      {searchResults.map((result, index) => {
+                        const domain = getDomain(result.link)
+                        return (
+                          <StaggeredItem
+                            key={result.link || index}
+                            onClick={() => {
+                              if (loading) return
+                              if (currentStep === 'reselect') {
+                                handleReselectResult(result.link)
+                              } else {
+                                handleSelectResult(result.link)
+                              }
+                            }}
+                          >
+                            <Card
+                              hover={!loading}
+                              className={loading ? 'opacity-50 cursor-not-allowed' : ''}
+                            >
+                              <div className="flex items-start justify-between gap-3">
+                                <div className="min-w-0 flex-1">
+                                  <CardHeader className="mb-1">
+                                    <CardTitle>{result.title}</CardTitle>
+                                  </CardHeader>
+                                  {domain && (
+                                    <p className="font-ui text-[11px] font-bold uppercase tracking-wider text-[#fc5702] mb-1.5">
+                                      {domain}
+                                    </p>
+                                  )}
+                                  <CardContent>
+                                    <p className="line-clamp-2">{result.snippet}</p>
+                                  </CardContent>
+                                </div>
+                                <span className="w-8 h-8 rounded-full border-2 border-[#252122] bg-[#f4f0ec] flex items-center justify-center flex-shrink-0 mt-0.5">
+                                  <ArrowRight size={14} strokeWidth={2.5} />
+                                </span>
+                              </div>
+                            </Card>
+                          </StaggeredItem>
+                        )
+                      })}
+                    </StaggeredList>
+                  </div>
+
+                  {/* Calm Footer Action Bar (Hick's Law + Law of Proximity) */}
+                  <div className="mt-8 pt-6 border-t-2 border-[#d8cec6] flex flex-wrap items-center justify-between gap-3">
+                    <Button
+                      variant="secondary"
+                      size="sm"
+                      disabled={loading}
+                      onClick={() => {
+                        setError('')
+                        if (currentStep === 'reselect') {
+                          setCurrentStep('review')
+                        } else if (currentSongIndex > 0) {
+                          const prevIndex = currentSongIndex - 1
+                          setCurrentSongIndex(prevIndex)
+                          setSearchResults(songSearchHistory[validSongs[prevIndex]] || [])
+                        } else {
+                          setCurrentStep('input')
+                        }
+                      }}
+                    >
+                      <ArrowLeft size={14} strokeWidth={2.5} />
+                      {currentStep === 'reselect' ? 'Back to Studio' : 'Back'}
+                    </Button>
+
+                    {currentStep === 'select' && (
+                      <div className="flex flex-wrap items-center gap-2">
+                        <Button
+                          variant="sky"
+                          size="sm"
+                          onClick={() => handleSearchAllSites(validSongs[currentSongIndex])}
+                          disabled={loading}
+                        >
+                          <Globe size={14} strokeWidth={2.5} />
+                          Search All Sites
+                        </Button>
+                        <Button
+                          variant="ghost"
+                          size="sm"
+                          onClick={() => handleManualInput(validSongs[currentSongIndex])}
+                          disabled={loading}
+                        >
+                          <FileText size={14} strokeWidth={2.5} />
+                          Paste Manually
+                        </Button>
+                      </div>
+                    )}
+                  </div>
                 </div>
-              </div>
-            )}
+              )}
+            </PageTransition>
+          </main>
+        </>
+      )}
 
-            {/* RESELECT STEP */}
-            {currentStep === 'reselect' && (
-              <div>
-                <div className="text-center mb-6">
-                  <h2 className="text-2xl font-semibold text-gray-900">
-                    Choose different source for "{reselectingSongName || validSongs[currentSongIndex]}"
-                  </h2>
-                  <p className="text-gray-600 mt-2">Select a different source that might have better lyrics</p>
-                </div>
-
-                <StaggeredList className="space-y-3">
-                  {searchResults.map((result, index) => (
-                    <StaggeredItem key={index} onClick={() => !loading && handleReselectResult(result.link)}>
-                      <Card hover={!loading} className={loading ? 'opacity-50 cursor-not-allowed' : ''}>
-                        <CardHeader>
-                          <CardTitle>{result.title}</CardTitle>
-                        </CardHeader>
-                        <CardContent>
-                          <p className="line-clamp-2">{result.snippet}</p>
-                        </CardContent>
-                      </Card>
-                    </StaggeredItem>
-                  ))}
-                </StaggeredList>
-
-                <div className="mt-6">
-                  <Button
-                    variant="secondary"
-                    onClick={() => {
-                      setError('')
-                      setCurrentStep('review')
-                    }}
-                    disabled={loading}
-                  >
-                    Back to Review
-                  </Button>
-                </div>
-              </div>
-            )}
-
-          </PageTransition>
-        </div>
-      </FadeIn>
+      {/* Slide Preview Modal */}
+      <SlidePreview
+        isOpen={!!previewSong}
+        onClose={() => setPreviewSong(null)}
+        title={previewSong?.title || previewSong?.songName || ''}
+        lyrics={previewSong?.lyrics || ''}
+        startIndex={previewStartIndex}
+        onLyricsChange={handlePreviewLyricsChange}
+        onSave={handleSaveFromPreview}
+        saveState={previewSong ? saveStates[previewSong.songName] || 'idle' : 'idle'}
+        saveLabel={previewSong?.fromCache ? 'Update in Library' : 'Save to Library'}
+      />
 
       {/* Manual Lyrics Input Modal */}
       <AnimatedModal
         isOpen={showManualInput}
         onClose={() => setShowManualInput(false)}
-        title="Enter Lyrics Manually"
+        title="PASTE LYRICS MANUALLY"
+        subtitle={`For "${manualInputSongName}"`}
         footer={
           <>
-            <Button
-              variant="secondary"
-              onClick={() => setShowManualInput(false)}
-            >
+            <Button variant="secondary" size="sm" onClick={() => setShowManualInput(false)}>
               Cancel
             </Button>
             <Button
+              size="sm"
               onClick={handleSubmitManualLyrics}
               disabled={loading || !manualLyricsText.trim()}
             >
               Add Lyrics
+              <ArrowRight size={14} strokeWidth={2.5} className="arrow-nudge" />
             </Button>
           </>
         }
       >
         <div className="space-y-4">
-          <p className="text-gray-600">
-            Paste lyrics for: <strong className="text-gray-900">{manualInputSongName}</strong>
-          </p>
-
           <Textarea
-            placeholder="Paste the song lyrics here...
-
-You can include section markers like [Verse 1], [Chorus], etc.
-They will be automatically cleaned for the presentation."
+            placeholder={`Paste the song lyrics here...\n\nSection markers like [Verse 1] or [Chorus] and ad-libs like (oh) will be cleaned automatically.`}
             value={manualLyricsText}
             onChange={(e) => setManualLyricsText(e.target.value)}
-            rows={15}
+            rows={12}
           />
 
-          <div className="bg-blue-50 border border-blue-200 rounded-lg p-4">
-            <p className="font-semibold text-blue-900 mb-2">💡 Tips:</p>
-            <ul className="text-sm text-blue-800 space-y-1 list-disc list-inside">
-              <li>The lyrics will be automatically cleaned of metadata</li>
-              <li>Section markers like [Verse], [Chorus] will be removed</li>
-              <li>Ad-libs like (yeah), (oh) will be removed</li>
-              <li>The lyrics will be grouped into slides automatically</li>
+          <div className="bg-[#91ceef]/25 border-2 border-[#252122] rounded-2xl p-4">
+            <p className="font-ui text-xs font-bold uppercase tracking-wider text-[#252122] mb-2 flex items-center gap-1.5">
+              <Sparkles size={14} /> Auto-cleanup included
+            </p>
+            <ul className="text-xs sm:text-sm text-[#252122]/80 font-medium space-y-1 list-disc list-inside">
+              <li>Metadata, section markers ([Verse], [Chorus]), and ad-libs are stripped</li>
+              <li>Lines are grouped into clean 16:9 worship slides automatically</li>
             </ul>
           </div>
         </div>

@@ -1,33 +1,27 @@
-import { motion } from 'framer-motion';
 import { cn } from '../../lib/utils';
 
 export function Card({ children, className = '', hover = true, ...props }) {
   return (
-    <motion.div
+    <div
       className={cn(
-        'bg-white rounded-xl border-2 border-gray-200 p-6 transition-all duration-200',
-        hover && 'cursor-pointer hover:border-blue-400 hover:shadow-lg',
+        'bg-white rounded-2xl border-2 border-[#252122] p-5',
+        hover && 'cursor-pointer brutal-shadow-sm brutal-press-sm hover:bg-[#fffdf6]',
         className
       )}
-      whileHover={hover ? { y: -4, transition: { duration: 0.2 } } : {}}
       {...props}
     >
-      {children}
-    </motion.div>
-  );
-}
-
-export function CardHeader({ children, className = '' }) {
-  return (
-    <div className={cn('mb-3', className)}>
       {children}
     </div>
   );
 }
 
+export function CardHeader({ children, className = '' }) {
+  return <div className={cn('mb-1.5', className)}>{children}</div>;
+}
+
 export function CardTitle({ children, className = '' }) {
   return (
-    <h3 className={cn('text-lg font-semibold text-gray-900', className)}>
+    <h3 className={cn('text-base font-bold text-[#252122] leading-snug', className)}>
       {children}
     </h3>
   );
@@ -35,7 +29,7 @@ export function CardTitle({ children, className = '' }) {
 
 export function CardContent({ children, className = '' }) {
   return (
-    <div className={cn('text-sm text-gray-600', className)}>
+    <div className={cn('text-sm text-[#252122]/70 font-medium leading-relaxed', className)}>
       {children}
     </div>
   );

@@ -8,40 +8,12 @@ RUN npm ci
 COPY . .
 RUN npm run build && npm prune --production
 
-# Python backend with Playwright
+# Python backend (No Playwright required, using Cloudflare Browser Rendering API)
 FROM python:3.11-slim
 
-# Install only essential runtime dependencies for Playwright
-# Remove build tools and unnecessary packages after installation
+# Install runtime dependencies
 RUN apt-get update && apt-get install -y --no-install-recommends \
     ca-certificates \
-    fonts-liberation \
-    libnss3 \
-    libnspr4 \
-    libatk1.0-0 \
-    libatk-bridge2.0-0 \
-    libcups2 \
-    libdrm2 \
-    libdbus-1-3 \
-    libxkbcommon0 \
-    libxcomposite1 \
-    libxdamage1 \
-    libxfixes3 \
-    libxrandr2 \
-    libgbm1 \
-    libpango-1.0-0 \
-    libcairo2 \
-    libasound2 \
-    libatspi2.0-0 \
-    libxshmfence1 \
-    libglib2.0-0 \
-    libgdk-pixbuf-2.0-0 \
-    libx11-6 \
-    libx11-xcb1 \
-    libxcb1 \
-    libxext6 \
-    libxrender1 \
-    libxtst6 \
     && rm -rf /var/lib/apt/lists/* \
     && apt-get clean
 
@@ -52,11 +24,6 @@ WORKDIR /app
 COPY requirements.txt .
 RUN pip install --no-cache-dir -r requirements.txt \
     && pip cache purge
-
-# Install Playwright Chromium browser only (deps already installed above)
-RUN playwright install chromium \
-    && rm -rf /root/.cache/ms-playwright/*/.git \
-    && rm -rf /root/.cache/pip
 
 # Copy backend code
 COPY backend/ ./backend/

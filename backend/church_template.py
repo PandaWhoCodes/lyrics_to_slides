@@ -5,6 +5,8 @@ Instead of copying slides, we modify the template directly
 
 from pptx import Presentation
 from pptx.util import Inches, Pt
+from pptx.enum.text import PP_ALIGN, MSO_ANCHOR
+from pptx.dml.color import RGBColor
 from datetime import datetime
 import os
 import shutil
@@ -23,6 +25,33 @@ def insert_blank_separator(prs, separator_template):
     for shape in list(new_slide.shapes):
         sp = shape.element
         sp.getparent().remove(sp)
+
+    return new_slide
+
+
+def insert_fin_slide(prs, separator_template):
+    """
+    Insert a closing blank separator slide with a single large centered word: FIN.
+    """
+    new_slide = insert_blank_separator(prs, separator_template)
+
+    slide_w = prs.slide_width
+    slide_h = prs.slide_height
+    box_h = Inches(2.5)
+    top = (slide_h - box_h) // 2
+
+    textbox = new_slide.shapes.add_textbox(Inches(0.5), top, slide_w - Inches(1.0), box_h)
+    tf = textbox.text_frame
+    tf.word_wrap = True
+    tf.vertical_anchor = MSO_ANCHOR.MIDDLE
+
+    p = tf.paragraphs[0]
+    p.alignment = PP_ALIGN.CENTER
+    run = p.add_run()
+    run.text = "FIN"
+    run.font.size = Pt(96)
+    run.font.bold = True
+    run.font.color.rgb = RGBColor(255, 255, 255)
 
     return new_slide
 
@@ -359,6 +388,10 @@ def create_church_presentation_v3(lyrics_list, song_names):
                             for run in paragraph.runs:
                                 run.text = f"{current_slide_num}/{total_slides}"
                                 break
+
+    # Add final closing slide: blank separator with large centered "FIN"
+    insert_fin_slide(prs, separator_template_slide)
+    print("  Inserted final 'FIN' slide")
 
     # Delete slide 3 (the template slide) after we're done using it
     print()

@@ -1,24 +1,200 @@
 @import "tailwindcss";
 
+:root {
+  --bg-cream: #f4f0ec;
+  --bg-surface: #f2e9e2;
+  --bg-card: #ffffff;
+  --bg-sand: #d7cdc5;
+  --border-hairline: #d8cec6;
+
+  --ink: #252122;
+  --ink-elevated: #2a2627;
+  --ink-muted: #6e686a;
+  --ink-soft: rgba(37, 33, 34, 0.62);
+  --on-dark: #fafafa;
+
+  --accent-yellow: #f1e044;
+  --accent-orange: #fc5702;
+  --accent-sky: #91ceef;
+  --accent-pink: #f380e7;
+  --accent-green: #25d572;
+
+  --font-display: 'Anton', Impact, 'Arial Narrow', sans-serif;
+  --font-body: 'Montserrat Alternates', -apple-system, BlinkMacSystemFont, sans-serif;
+  --font-ui: 'Inter Tight', -apple-system, BlinkMacSystemFont, sans-serif;
+
+  --ease-snappy: cubic-bezier(0.22, 1, 0.36, 1);
+}
+
 @layer base {
   * {
-    margin: 0;
-    padding: 0;
     box-sizing: border-box;
   }
 
+  html,
   body {
-    font-family: -apple-system, BlinkMacSystemFont, 'Segoe UI', 'Roboto', 'Helvetica', 'Arial', sans-serif;
-    background: linear-gradient(to bottom right, #f9fafb, #e5e7eb);
+    margin: 0;
+    padding: 0;
+    background-color: var(--bg-cream);
+    color: var(--ink);
+    font-family: var(--font-body);
+    -webkit-font-smoothing: antialiased;
+    -moz-osx-font-smoothing: grayscale;
     min-height: 100vh;
-    display: flex;
-    justify-content: center;
-    align-items: center;
-    padding: 1.25rem;
   }
 
   #root {
     width: 100%;
-    max-width: 42rem;
+    min-height: 100vh;
+  }
+
+  ::selection {
+    background-color: var(--accent-yellow);
+    color: var(--ink);
+  }
+}
+
+/* Typography helpers */
+.font-display {
+  font-family: var(--font-display);
+  text-transform: uppercase;
+  letter-spacing: 0.01em;
+}
+
+.font-body {
+  font-family: var(--font-body);
+}
+
+.font-ui {
+  font-family: var(--font-ui);
+}
+
+/* Neo-brutalist tactile button & surface primitives */
+.brutal-shadow {
+  box-shadow: 3px 4px 0 0 var(--ink);
+}
+
+.brutal-shadow-sm {
+  box-shadow: 2px 3px 0 0 var(--ink);
+}
+
+.brutal-shadow-lg {
+  box-shadow: 5px 6px 0 0 var(--ink);
+}
+
+.brutal-shadow-dark {
+  box-shadow: 4px 4px 0 0 var(--ink-muted);
+}
+
+.brutal-press {
+  transition: transform 0.18s var(--ease-snappy), box-shadow 0.18s var(--ease-snappy),
+    background-color 0.18s ease, border-color 0.18s ease;
+}
+
+.brutal-press:hover:not(:disabled) {
+  transform: translate(3px, 4px);
+  box-shadow: 0 0 0 0 var(--ink);
+}
+
+.brutal-press:active:not(:disabled) {
+  transform: translate(3px, 4px) scale(0.99);
+  box-shadow: 0 0 0 0 var(--ink);
+}
+
+.brutal-press-sm {
+  transition: transform 0.18s var(--ease-snappy), box-shadow 0.18s var(--ease-snappy),
+    background-color 0.18s ease, border-color 0.18s ease;
+}
+
+.brutal-press-sm:hover:not(:disabled) {
+  transform: translate(2px, 3px);
+  box-shadow: 0 0 0 0 var(--ink);
+}
+
+.brutal-press-sm:active:not(:disabled) {
+  transform: translate(2px, 3px) scale(0.99);
+  box-shadow: 0 0 0 0 var(--ink);
+}
+
+/* Arrow nudge inside tactile buttons */
+.group:hover .arrow-nudge {
+  transform: translateX(4px);
+}
+
+.arrow-nudge {
+  transition: transform 0.28s var(--ease-snappy);
+}
+
+/* Close X 180deg spin on hover (Jamie Windell detail) */
+.close-spin {
+  transition: transform 0.45s var(--ease-snappy), background-color 0.18s ease;
+}
+
+.close-spin:hover {
+  transform: rotate(180deg);
+}
+
+/* Sticker wipe-in reveal */
+@keyframes stickerWipe {
+  0% {
+    clip-path: inset(0 100% 0 0);
+    opacity: 0.4;
+  }
+  100% {
+    clip-path: inset(0 0 0 0);
+    opacity: 1;
+  }
+}
+
+.animate-sticker-wipe {
+  animation: stickerWipe 0.55s var(--ease-snappy) 0.12s both;
+}
+
+/* Slow rotating circular stamp */
+@keyframes slowSpin {
+  from {
+    transform: rotate(0deg);
+  }
+  to {
+    transform: rotate(360deg);
+  }
+}
+
+.animate-stamp-spin {
+  animation: slowSpin 18s linear infinite;
+  will-change: transform;
+}
+
+/* Subtle custom scrollbars matching cream canvas */
+::-webkit-scrollbar {
+  width: 8px;
+  height: 8px;
+}
+
+::-webkit-scrollbar-track {
+  background: transparent;
+}
+
+::-webkit-scrollbar-thumb {
+  background: var(--bg-sand);
+  border-radius: 9999px;
+}
+
+::-webkit-scrollbar-thumb:hover {
+  background: var(--ink-muted);
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .animate-stamp-spin,
+  .animate-sticker-wipe {
+    animation: none !important;
+    clip-path: none !important;
+  }
+
+  .brutal-press,
+  .brutal-press-sm,
+  .arrow-nudge,
+  .close-spin {
+    transition: none !important;
   }
 }
